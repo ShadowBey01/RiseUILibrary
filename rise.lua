@@ -1,4 +1,5 @@
 local mainapi = {
+	ArrayListToggles = {},
 	Categories = {},
 	GUIColor = {
 		Hue = 0.46,
@@ -27,6 +28,7 @@ local mainapi = {
 }
 
 local GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/ShadowBey01/RiseUILibrary/main/assets/'
+local LUCIDE_JSON_URL = 'https://raw.githubusercontent.com/frappedevs/lucideblox/master/src/modules/util/icons.json'
 local BASE_FOLDER = 'RiseUILibrary'
 local ASSETS_FOLDER = BASE_FOLDER .. '/assets'
 local PROFILES_FOLDER = BASE_FOLDER .. '/profiles'
@@ -62,6 +64,47 @@ local refreshSearchFn
 
 local failedAssets = {}
 local fontBoundsCache = {}
+
+local LucideIcons = {}
+local PendingLucideImages = {}
+local LucideFallback = {
+	['bell-ring'] = 'rbxassetid://7733675275',
+	['bell'] = 'rbxassetid://7733911828',
+	['search'] = 'rbxassetid://7734052925',
+	['settings'] = 'rbxassetid://7734053495',
+	['sliders'] = 'rbxassetid://7734058803',
+	['palette'] = 'rbxassetid://7734021315',
+	['home'] = 'rbxassetid://7733960981',
+	['user'] = 'rbxassetid://7743875962',
+	['users'] = 'rbxassetid://7743876054',
+	['shield'] = 'rbxassetid://7734056608',
+	['zap'] = 'rbxassetid://7734084752',
+	['eye'] = 'rbxassetid://7733774602',
+	['star'] = 'rbxassetid://7734068321',
+	['heart'] = 'rbxassetid://7733956134',
+	['flame'] = 'rbxassetid://7733798747',
+	['crosshair'] = 'rbxassetid://7733752630',
+	['compass'] = 'rbxassetid://7733741741',
+	['rocket'] = 'rbxassetid://7734051861',
+	['gauge'] = 'rbxassetid://7733954246',
+	['wrench'] = 'rbxassetid://7734084208',
+	['terminal'] = 'rbxassetid://7743872929',
+	['code'] = 'rbxassetid://7733749837',
+	['layers'] = 'rbxassetid://7743868936',
+	['box'] = 'rbxassetid://7733917120',
+	['folder'] = 'rbxassetid://7733799185',
+	['info'] = 'rbxassetid://7733964719',
+	['alert-triangle'] = 'rbxassetid://7733658504',
+	['check'] = 'rbxassetid://7733715400',
+	['x'] = 'rbxassetid://7743878857',
+	['play'] = 'rbxassetid://7743871480',
+	['sparkles'] = 'rbxassetid://7734063416',
+	['activity'] = 'rbxassetid://7733655755',
+	['gamepad-2'] = 'rbxassetid://7733954058',
+	['swords'] = 'rbxassetid://7734073688',
+	['sword'] = 'rbxassetid://7734073580',
+	['crown'] = 'rbxassetid://7733765398'
+}
 
 local color = {}
 local tween = {
@@ -173,6 +216,75 @@ local safeReadFile = function(path)
 		if suc then return res end
 	end
 	return nil
+end
+
+local function loadJson(path)
+	local content = safeReadFile(path)
+	if not content then return nil end
+	local suc, res = pcall(function()
+		return httpService:JSONDecode(content)
+	end)
+	return suc and type(res) == 'table' and res or nil
+end
+
+function mainapi:GetLucideIcon(iconInput)
+	if not iconInput or iconInput == '' then return nil end
+	if type(iconInput) == 'number' then
+		return 'rbxassetid://' .. tostring(iconInput)
+	end
+	local str = tostring(iconInput):gsub('^%s+', ''):gsub('%s+$', '')
+	if str:find('^rbxassetid://') or str:find('^rbxasset://') or str:find('^rbxthumb://') then
+		return str
+	end
+	if tonumber(str) then
+		return 'rbxassetid://' .. str
+	end
+	local cleanName = str:lower():gsub('^lucide:', ''):gsub('^lucide%-', '')
+	return LucideIcons[cleanName] or LucideFallback[cleanName]
+end
+
+local function applyLucideToImage(imgObj, iconName)
+	local resolved = mainapi:GetLucideIcon(iconName)
+	if resolved then
+		imgObj.Image = resolved
+	else
+		imgObj.Image = LucideFallback['bell-ring'] or ''
+		table.insert(PendingLucideImages, {Image = imgObj, Name = iconName})
+	end
+end
+
+do
+	local lucideCachePath = ASSETS_FOLDER .. '/lucide_icons.json'
+	if isfile(lucideCachePath) then
+		local decoded = loadJson(lucideCachePath)
+		if decoded then
+			LucideIcons = decoded
+		end
+	else
+		task.spawn(function()
+			local suc, raw = pcall(function()
+				return game:HttpGet(LUCIDE_JSON_URL, true)
+			end)
+			if suc and raw and raw ~= '' then
+				local ok, decoded = pcall(function()
+					return httpService:JSONDecode(raw)
+				end)
+				if ok and type(decoded) == 'table' then
+					LucideIcons = decoded
+					safeWriteFile(lucideCachePath, raw)
+					for _, entry in PendingLucideImages do
+						if entry.Image and entry.Image.Parent then
+							local found = mainapi:GetLucideIcon(entry.Name)
+							if found then
+								entry.Image.Image = found
+							end
+						end
+					end
+					table.clear(PendingLucideImages)
+				end
+			end
+		end)
+	end
 end
 
 local function downloadSingleAsset(filename)
@@ -332,15 +444,6 @@ local function loopClean(tab)
 	end
 end
 
-local function loadJson(path)
-	local content = safeReadFile(path)
-	if not content then return nil end
-	local suc, res = pcall(function()
-		return httpService:JSONDecode(content)
-	end)
-	return suc and type(res) == 'table' and res or nil
-end
-
 local function randomString()
 	local array = {}
 	for i = 1, math.random(10, 100) do
@@ -371,7 +474,14 @@ local function makeDraggable(obj, window, canDragCheck, onDragState, clampToScre
 			local isScaled = scaledgui and obj:IsDescendantOf(scaledgui)
 			local currentScale = (isScaled and scale and scale.Scale) or 1
 			local startInput = inputObj.Position
-			local startAnchorPos = (obj.AbsolutePosition + (obj.AbsoluteSize * obj.AnchorPoint)) / currentScale
+			local startAnchorPos
+
+			if not isScaled and clampToScreen then
+				startAnchorPos = Vector2.new(obj.Position.X.Offset, obj.Position.Y.Offset)
+			else
+				local inset = (gui and gui.IgnoreGuiInset) and guiService:GetGuiInset() or Vector2.zero
+				startAnchorPos = (obj.AbsolutePosition + inset + (obj.AbsoluteSize * obj.AnchorPoint)) / currentScale
+			end
 
 			if onDragState then onDragState(false) end
 
@@ -415,6 +525,7 @@ local function createMobileButton(buttonapi, position)
 	end
 	local heldbutton = false
 	local wasDragged = false
+	local inset = (gui and gui.IgnoreGuiInset) and guiService:GetGuiInset() or Vector2.zero
 	local button = Instance.new('TextButton')
 	button.Size = UDim2.fromOffset(48, 48)
 	button.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -425,7 +536,7 @@ local function createMobileButton(buttonapi, position)
 	button.TextScaled = true
 	button.Font = Enum.Font.Gotham
 	button.Parent = mainapi.gui
-	local cx, cy = clampPositionToScreen(button, position.X, position.Y)
+	local cx, cy = clampPositionToScreen(button, position.X, position.Y + inset.Y)
 	button.Position = UDim2.fromOffset(cx, cy)
 
 	local buttonconstraint = Instance.new('UITextSizeConstraint')
@@ -1443,7 +1554,10 @@ components = {
 		local optionapi = {
 			Type = 'Toggle',
 			Enabled = false,
-			Index = getTableSize(api.Options)
+			Index = getTableSize(api.Options),
+			ArrayName = optionsettings.ArrayListName or optionsettings.Name,
+			ExtraText = optionsettings.ExtraText,
+			Category = api.Category
 		}
 
 		local toggle = Instance.new('TextButton')
@@ -1478,6 +1592,10 @@ components = {
 		knob.Parent = knobholder
 		optionsettings.Function = optionsettings.Function or function() end
 
+		if optionsettings.ArrayList then
+			mainapi.ArrayListToggles[optionapi.ArrayName] = optionapi
+		end
+
 		function optionapi:Save(tab)
 			tab[optionsettings.Name] = {Enabled = self.Enabled}
 		end
@@ -1504,6 +1622,9 @@ components = {
 				knob.Visible = knob.Size ~= UDim2.new() or self.Enabled
 			end)
 			optionsettings.Function(self.Enabled)
+			if optionsettings.ArrayList then
+				mainapi:UpdateTextGUI()
+			end
 		end
 
 		toggle.MouseButton1Click:Connect(function()
@@ -1625,7 +1746,7 @@ components = {
 			return random:NextNumber(math.min(optionapi.ValueMin, optionapi.ValueMax), math.max(optionapi.ValueMin, optionapi.ValueMax))
 		end
 
-		function optionapi:SetValue(max, value)
+		function optionapi:SetValue(max, value, final)
 			if tonumber(value) == math.huge or value ~= value then return end
 			value = math.clamp(value, optionsettings.Min, optionsettings.Max)
 			self[max and 'ValueMax' or 'ValueMin'] = value
@@ -1639,21 +1760,21 @@ components = {
 				Position = UDim2.fromScale(minPos, 0),
 				Size = UDim2.fromScale(math.max(maxPos - minPos, 0.02), 1)
 			})
-			optionsettings.Function(self.ValueMin, self.ValueMax)
+			optionsettings.Function(self.ValueMin, self.ValueMax, final)
 		end
 
 		slider.InputBegan:Connect(function(inputObj)
 			if inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch then
 				local maxCheck = math.abs(inputObj.Position.X - knobmax.AbsolutePosition.X) < math.abs(inputObj.Position.X - knob.AbsolutePosition.X)
 				local newPosition = math.clamp((inputObj.Position.X - bkg.AbsolutePosition.X) / math.max(bkg.AbsoluteSize.X, 1), 0, 1)
-				optionapi:SetValue(maxCheck, math.floor((optionsettings.Min + span * newPosition) * optionsettings.Decimal) / optionsettings.Decimal)
+				optionapi:SetValue(maxCheck, math.floor((optionsettings.Min + span * newPosition) * optionsettings.Decimal) / optionsettings.Decimal, false)
 
 				local changed = inputService.InputChanged:Connect(function(input)
 					local match = (inputObj.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)
 						or (inputObj.UserInputType == Enum.UserInputType.Touch and input == inputObj)
 					if match then
 						local p = math.clamp((input.Position.X - bkg.AbsolutePosition.X) / math.max(bkg.AbsoluteSize.X, 1), 0, 1)
-						optionapi:SetValue(maxCheck, math.floor((optionsettings.Min + span * p) * optionsettings.Decimal) / optionsettings.Decimal)
+						optionapi:SetValue(maxCheck, math.floor((optionsettings.Min + span * p) * optionsettings.Decimal) / optionsettings.Decimal, false)
 					end
 				end)
 
@@ -1662,6 +1783,7 @@ components = {
 					if inputObj.UserInputState == Enum.UserInputState.End then
 						if changed then changed:Disconnect() end
 						if ended then ended:Disconnect() end
+						optionapi:SetValue(true, optionapi.ValueMax, true)
 					end
 				end)
 			end
@@ -1680,7 +1802,7 @@ components = {
 			if enter then
 				for i, v in valuebox.Text:split(' ') do
 					if tonumber(v) then
-						optionapi:SetValue(i == 2, tonumber(v))
+						optionapi:SetValue(i == 2, tonumber(v), true)
 					end
 				end
 			end
@@ -1848,17 +1970,34 @@ function mainapi:CreateCategory(categorysettings)
 	title.ZIndex = 2
 	title.Parent = button
 
-	local icon = Instance.new('TextLabel')
-	icon.Name = 'Icon'
-	icon.Size = UDim2.fromOffset(30, 30)
-	icon.Position = UDim2.fromOffset(-3, 0)
-	icon.BackgroundTransparency = 1
-	icon.Text = categorysettings.RiseIcon or 'a'
-	icon.TextColor3 = color.Dark(uipallet.Text, 0.21)
-	icon.TextSize = 16
-	icon.FontFace = uipallet['FontIcon' .. (categorysettings.Font or 1)]
-	icon.ZIndex = 2
-	icon.Parent = button
+	local lucideIconName = categorysettings.LucideIcon or categorysettings.Icon
+	local iconObj
+	local isImageIcon = lucideIconName ~= nil
+
+	if isImageIcon then
+		iconObj = Instance.new('ImageLabel')
+		iconObj.Name = 'Icon'
+		iconObj.Size = UDim2.fromOffset(18, 18)
+		iconObj.Position = UDim2.fromOffset(3, 6)
+		iconObj.BackgroundTransparency = 1
+		iconObj.ImageColor3 = color.Dark(uipallet.Text, 0.21)
+		iconObj.ScaleType = Enum.ScaleType.Fit
+		iconObj.ZIndex = 2
+		iconObj.Parent = button
+		applyLucideToImage(iconObj, lucideIconName)
+	else
+		iconObj = Instance.new('TextLabel')
+		iconObj.Name = 'Icon'
+		iconObj.Size = UDim2.fromOffset(30, 30)
+		iconObj.Position = UDim2.fromOffset(-3, 0)
+		iconObj.BackgroundTransparency = 1
+		iconObj.Text = categorysettings.RiseIcon or 'a'
+		iconObj.TextColor3 = color.Dark(uipallet.Text, 0.21)
+		iconObj.TextSize = 16
+		iconObj.FontFace = uipallet['FontIcon' .. (categorysettings.Font or 1)]
+		iconObj.ZIndex = 2
+		iconObj.Parent = button
+	end
 
 	local children = Instance.new('ScrollingFrame')
 	children.Name = categorysettings.Name .. 'Content'
@@ -1890,30 +2029,43 @@ function mainapi:CreateCategory(categorysettings)
 		createHighlight(UDim2.fromOffset(buttonsize.X + 49, 30), UDim2.fromOffset(20, relY))
 	end
 
+	local baseIconPos = isImageIcon and UDim2.fromOffset(3, 6) or UDim2.fromOffset(-3, 0)
+	local activeIconPos = isImageIcon and UDim2.fromOffset(8, 6) or UDim2.fromOffset(3, 0)
+
 	function categoryapi:Select()
 		local info = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
 		if lastSelected then
 			local obj = lastSelected[1]
+			local prevIcon = obj.Icon
+			local prevIsImg = prevIcon:IsA('ImageLabel')
 			tween:Tween(obj.Main, info, {
 				Position = UDim2.fromOffset(28, 0)
 			})
-			tween:Tween(obj.Icon, info, {
-				Position = UDim2.fromOffset(-3, 0)
+			tween:Tween(prevIcon, info, {
+				Position = prevIsImg and UDim2.fromOffset(3, 6) or UDim2.fromOffset(-3, 0)
 			})
 			obj.Main.TextColor3 = color.Dark(uipallet.Text, 0.21)
-			obj.Icon.TextColor3 = color.Dark(uipallet.Text, 0.21)
+			if prevIsImg then
+				prevIcon.ImageColor3 = color.Dark(uipallet.Text, 0.21)
+			else
+				prevIcon.TextColor3 = color.Dark(uipallet.Text, 0.21)
+			end
 			lastSelected[2].Visible = false
 		end
 		lastSelected = {button, children}
 		tween:Tween(title, info, {
 			Position = UDim2.fromOffset(34, 0)
 		})
-		tween:Tween(icon, info, {
-			Position = UDim2.fromOffset(3, 0)
+		tween:Tween(iconObj, info, {
+			Position = activeIconPos
 		})
 		updateHighlightToButton()
 		title.TextColor3 = uipallet.Text
-		icon.TextColor3 = uipallet.Text
+		if isImageIcon then
+			iconObj.ImageColor3 = uipallet.Text
+		else
+			iconObj.TextColor3 = uipallet.Text
+		end
 		children.Visible = true
 		if categorysettings.Name == 'Search' and refreshSearchFn then
 			refreshSearchFn()
@@ -1924,9 +2076,13 @@ function mainapi:CreateCategory(categorysettings)
 		createHighlight(UDim2.fromOffset(buttonsize.X + 49, 30), UDim2.fromOffset(20, 80))
 		lastSelected = {button, children}
 		title.Position = UDim2.fromOffset(34, 0)
-		icon.Position = UDim2.fromOffset(3, 0)
+		iconObj.Position = activeIconPos
 		title.TextColor3 = uipallet.Text
-		icon.TextColor3 = uipallet.Text
+		if isImageIcon then
+			iconObj.ImageColor3 = uipallet.Text
+		else
+			iconObj.TextColor3 = uipallet.Text
+		end
 		children.Visible = true
 		mainscale.Scale = 0
 	end
@@ -2413,16 +2569,40 @@ function mainapi:CreateOverlay(categorysettings)
 end
 
 local notifs = {}
-function mainapi:CreateNotification(title, text, duration, _, continued)
+local activeNotifKey = nil
+local lastNotifKey = nil
+local lastNotifTime = 0
+local MAX_NOTIF_QUEUE = 2
+
+function mainapi:CreateNotification(title, text, duration, iconName, continued)
 	if self.Notifications and self.Notifications.Enabled == false then return end
 	if not notifications or not notifications.Parent then return end
-	if #notifs > 0 and not continued then
-		table.insert(notifs, {title, text, duration})
-		return
-	end
+
+	local key = tostring(title) .. '|' .. tostring(text)
 	if not continued then
-		table.insert(notifs, {title, text, duration})
+		local now = os.clock()
+		if key == activeNotifKey or (key == lastNotifKey and (now - lastNotifTime) < 1.0) then
+			return
+		end
+		for _, item in notifs do
+			if (tostring(item[1]) .. '|' .. tostring(item[2])) == key then
+				return
+			end
+		end
+		lastNotifKey = key
+		lastNotifTime = now
+
+		if #notifs > 0 then
+			if #notifs >= MAX_NOTIF_QUEUE + 1 then
+				table.remove(notifs, 2)
+			end
+			table.insert(notifs, {title, text, duration, iconName})
+			return
+		end
+		table.insert(notifs, {title, text, duration, iconName})
 	end
+
+	activeNotifKey = key
 
 	local notification = Instance.new('Frame')
 	notification.Name = 'Notification'
@@ -2433,64 +2613,86 @@ function mainapi:CreateNotification(title, text, duration, _, continued)
 	notification.BackgroundColor3 = color.Dark(uipallet.Main, 0.4)
 	notification.Parent = notifications
 	addCorner(notification)
+
 	local nscale = Instance.new('UIScale')
 	nscale.Scale = 1.1
 	nscale.Parent = notification
+
 	local nicon = Instance.new('Frame')
 	nicon.Size = UDim2.fromOffset(40, 40)
 	nicon.Position = UDim2.fromOffset(10, 10)
-	nicon.BackgroundColor3 = uipallet.Text
+	nicon.BackgroundColor3 = Color3.new(1, 1, 1)
+	nicon.BackgroundTransparency = 1
 	nicon.Parent = notification
 	addCorner(nicon, UDim.new(0, 11))
+
+	local niconImg = Instance.new('ImageLabel')
+	niconImg.Name = 'LucideIcon'
+	niconImg.Size = UDim2.fromOffset(24, 24)
+	niconImg.Position = UDim2.fromScale(0.5, 0.5)
+	niconImg.AnchorPoint = Vector2.new(0.5, 0.5)
+	niconImg.BackgroundTransparency = 1
+	niconImg.ImageColor3 = Color3.fromRGB(23, 26, 33)
+	niconImg.ImageTransparency = 1
+	niconImg.ScaleType = Enum.ScaleType.Fit
+	niconImg.Parent = nicon
+	applyLucideToImage(niconImg, iconName or 'bell-ring')
+
 	local titlelabel = Instance.new('TextLabel')
 	titlelabel.Name = 'Title'
-	titlelabel.Size = UDim2.fromOffset(200, 30)
+	titlelabel.Size = UDim2.fromOffset(206, 26)
 	titlelabel.Position = UDim2.fromOffset(61, 6)
 	titlelabel.BackgroundTransparency = 1
 	titlelabel.Text = title
 	titlelabel.TextXAlignment = Enum.TextXAlignment.Left
 	titlelabel.TextYAlignment = Enum.TextYAlignment.Center
 	titlelabel.TextColor3 = uipallet.MainColor
+	titlelabel.TextTransparency = 1
 	titlelabel.TextSize = 18
+	titlelabel.TextTruncate = Enum.TextTruncate.AtEnd
 	titlelabel.RichText = true
 	titlelabel.FontFace = uipallet.FontSemiBold
 	titlelabel.Parent = notification
+
 	local textlabel = Instance.new('TextLabel')
-	textlabel.Size = UDim2.fromOffset(200, 30)
-	textlabel.Position = UDim2.fromOffset(61, 25)
+	textlabel.Size = UDim2.fromOffset(206, 26)
+	textlabel.Position = UDim2.fromOffset(61, 27)
 	textlabel.BackgroundTransparency = 1
 	textlabel.Text = text
 	textlabel.TextColor3 = uipallet.Text
+	textlabel.TextTransparency = 1
 	textlabel.TextSize = 16
+	textlabel.TextTruncate = Enum.TextTruncate.AtEnd
 	textlabel.TextXAlignment = Enum.TextXAlignment.Left
 	textlabel.TextYAlignment = Enum.TextYAlignment.Center
 	textlabel.FontFace = uipallet.FontLight
 	textlabel.Parent = notification
 
-	local info = TweenInfo.new(0.4, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+	local info = TweenInfo.new(0.35, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
 	tween:Tween(nscale, info, {Scale = 1}, nil, true)
 	tween:Tween(notification, info, {BackgroundTransparency = 0.5}, nil, true)
-	for _, v in {titlelabel, textlabel, nicon} do
-		tween:Tween(v, info, {
-			[v:IsA('TextLabel') and 'TextTransparency' or 'BackgroundTransparency'] = 0
-		}, nil, true)
-	end
+	tween:Tween(nicon, info, {BackgroundTransparency = 0}, nil, true)
+	tween:Tween(niconImg, info, {ImageTransparency = 0}, nil, true)
+	tween:Tween(titlelabel, info, {TextTransparency = 0}, nil, true)
+	tween:Tween(textlabel, info, {TextTransparency = 0}, nil, true)
 
 	task.delay(duration or 2, function()
-		if not notification.Parent then return end
-		tween:Tween(nscale, info, {Scale = 1.1}, nil, true)
-		for _, v in {notification, titlelabel, textlabel, nicon} do
-			tween:Tween(v, info, {
-				[v:IsA('TextLabel') and 'TextTransparency' or 'BackgroundTransparency'] = 1
-			}, nil, true)
+		if notification.Parent then
+			tween:Tween(nscale, info, {Scale = 1.1}, nil, true)
+			tween:Tween(notification, info, {BackgroundTransparency = 1}, nil, true)
+			tween:Tween(nicon, info, {BackgroundTransparency = 1}, nil, true)
+			tween:Tween(niconImg, info, {ImageTransparency = 1}, nil, true)
+			tween:Tween(titlelabel, info, {TextTransparency = 1}, nil, true)
+			tween:Tween(textlabel, info, {TextTransparency = 1}, nil, true)
+			task.delay(0.4, function()
+				if notification then notification:Destroy() end
+			end)
 		end
-		task.delay(0.45, function()
-			if notification then notification:Destroy() end
-		end)
-		task.delay(0.25, function()
+		task.delay(0.2, function()
+			activeNotifKey = nil
 			table.remove(notifs, 1)
 			if notifs[1] and mainapi.Loaded ~= nil then
-				mainapi:CreateNotification(notifs[1][1], notifs[1][2], notifs[1][3], '', true)
+				mainapi:CreateNotification(notifs[1][1], notifs[1][2], notifs[1][3], notifs[1][4], true)
 			end
 		end)
 	end)
@@ -2800,7 +3002,7 @@ mainapi:Clean(gui:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
 	end
 	if mainapi.MobileToggleButton and mainapi.MobileToggleButton.Parent then
 		local btn = mainapi.MobileToggleButton
-		local cx, cy = clampPositionToScreen(btn, btn.AbsolutePosition.X, btn.AbsolutePosition.Y)
+		local cx, cy = clampPositionToScreen(btn, btn.Position.X.Offset, btn.Position.Y.Offset)
 		btn.Position = UDim2.fromOffset(cx, cy)
 	end
 end))
@@ -3129,8 +3331,13 @@ local function applyUIColorLive()
 		if cat.Type == 'Category' or cat.Type == 'CategoryTheme' then
 			if cat.Object and cat.Object:FindFirstChild('Main') then
 				local isSel = lastSelected and lastSelected[1] == cat.Object
-				cat.Object.Main.TextColor3 = isSel and uipallet.Text or color.Dark(uipallet.Text, 0.21)
-				cat.Object.Icon.TextColor3 = isSel and uipallet.Text or color.Dark(uipallet.Text, 0.21)
+				local col = isSel and uipallet.Text or color.Dark(uipallet.Text, 0.21)
+				cat.Object.Main.TextColor3 = col
+				if cat.Object.Icon:IsA('ImageLabel') then
+					cat.Object.Icon.ImageColor3 = col
+				else
+					cat.Object.Icon.TextColor3 = col
+				end
 			end
 		end
 	end
@@ -3465,12 +3672,34 @@ function mainapi:UpdateTextGUI(afterload)
 		end
 		table.clear(InterfaceLabels)
 
-		local info = TweenInfo.new(0.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+		local entries = {}
 		for i, v in mainapi.Modules do
-			if v.Enabled or table.find(found, i) then
-				if interfaceshow.Value == 'Exclude render' and v.Category == 'Render' then continue end
-				if interfaceshow.Value == 'Only bound' and (#v.Bind <= 0 and not (v.Bind and v.Bind.Button)) then continue end
-				if i == 'RiseInterface' or i == 'Settings' or i == 'Target Info' then continue end
+			if i ~= 'RiseInterface' and i ~= 'Settings' and i ~= 'Target Info' then
+				table.insert(entries, {
+					Name = i,
+					Enabled = v.Enabled,
+					ExtraText = v.ExtraText,
+					Category = v.Category,
+					HasBind = (#v.Bind > 0 or (v.Bind and v.Bind.Button) ~= nil)
+				})
+			end
+		end
+		for name, t in mainapi.ArrayListToggles do
+			table.insert(entries, {
+				Name = name,
+				Enabled = t.Enabled,
+				ExtraText = t.ExtraText,
+				Category = t.Category,
+				HasBind = false
+			})
+		end
+
+		local info = TweenInfo.new(0.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+		for _, entry in entries do
+			local i = entry.Name
+			if entry.Enabled or table.find(found, i) then
+				if interfaceshow.Value == 'Exclude render' and entry.Category == 'Render' then continue end
+				if interfaceshow.Value == 'Only bound' and not entry.HasBind then continue end
 
 				local holder = Instance.new('Frame')
 				holder.Name = i
@@ -3480,11 +3709,12 @@ function mainapi:UpdateTextGUI(afterload)
 				holder.BorderSizePixel = 0
 				holder.Parent = arrayholder
 				local holderbackground = Instance.new('Frame')
-				local moduletext = i .. (v.ExtraText and interfacesuffix.Enabled and ' ' .. v.ExtraText() or '')
+				local extra = entry.ExtraText and interfacesuffix.Enabled and entry.ExtraText() or nil
+				local moduletext = i .. (extra and (' ' .. extra) or '')
 				if interfacelowercase.Enabled then
 					moduletext = moduletext:lower()
 				end
-				holderbackground.Size = UDim2.fromOffset(getfontsize(moduletext, 21, uipallet.Font).X + (v.ExtraText and 10 or 8), 22)
+				holderbackground.Size = UDim2.fromOffset(getfontsize(moduletext, 21, uipallet.Font).X + (extra and 10 or 8), 22)
 				holderbackground.Position = UDim2.fromOffset(-holderbackground.Size.X.Offset, 0)
 				holderbackground.BackgroundColor3 = Color3.new()
 				holderbackground.BackgroundTransparency = interfacebkg.Value == 'Normal' and 0.5 or 1
@@ -3492,10 +3722,10 @@ function mainapi:UpdateTextGUI(afterload)
 				holderbackground.Parent = holder
 				local holdertext = Instance.new('TextLabel')
 				holdertext.Size = UDim2.fromScale(1, 1)
-				holdertext.Position = UDim2.fromOffset(v.ExtraText and -6 or -4, 0)
+				holdertext.Position = UDim2.fromOffset(extra and -6 or -4, 0)
 				holdertext.BackgroundColor3 = Color3.new()
 				holdertext.BackgroundTransparency = 1
-				holdertext.Text = i .. (v.ExtraText and interfacesuffix.Enabled and " <font color='rgb(200, 200, 200)'>" .. v.ExtraText() .. '</font>' or '')
+				holdertext.Text = i .. (extra and (" <font color='rgb(200, 200, 200)'>" .. extra .. '</font>') or '')
 				if interfacelowercase.Enabled then
 					holdertext.Text = holdertext.Text:lower()
 				end
@@ -3528,7 +3758,7 @@ function mainapi:UpdateTextGUI(afterload)
 				else
 					holder.Size = UDim2.fromOffset(0, 22)
 					holderbackground.Position = UDim2.fromOffset(-holderbackground.Size.X.Offset, 0)
-					if not v.Enabled then
+					if not entry.Enabled then
 						tween:Tween(holder, info, {Size = UDim2.fromOffset(0, 0)})
 						tween:Tween(holderbackground, info, {Position = UDim2.fromOffset(15, 0)})
 					end
@@ -3539,7 +3769,7 @@ function mainapi:UpdateTextGUI(afterload)
 					Text = holdertext,
 					Background = holderbackground,
 					Color = holderline,
-					Enabled = v.Enabled
+					Enabled = entry.Enabled
 				})
 			end
 		end
