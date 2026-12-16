@@ -29,7 +29,7 @@ local mainapi = {
 
 local GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/ShadowBey01/RiseUILibrary/main/assets/'
 local LUCIDE_JSON_URL = 'https://raw.githubusercontent.com/frappedevs/lucideblox/master/src/modules/util/icons.json'
-local BASE_FOLDER = 'RiseUILibrary'
+local BASE_FOLDER = 'riseui'
 local ASSETS_FOLDER = BASE_FOLDER .. '/assets'
 local PROFILES_FOLDER = BASE_FOLDER .. '/profiles'
 
@@ -61,6 +61,8 @@ local gui
 local customCategoryOrder = 0
 local searchBoxRef
 local refreshSearchFn
+local activeSliderDrag = false
+local textGuiVersion = 0
 
 local failedAssets = {}
 local fontBoundsCache = {}
@@ -186,6 +188,12 @@ local function fixThread()
 	end
 end
 
+local isfile = isfile or function(file)
+	if not readfile then return false end
+	local suc, res = pcall(readfile, file)
+	return suc and res ~= nil and res ~= ''
+end
+
 local function ensureFolders()
 	if isfolder and makefolder then
 		for _, folder in {BASE_FOLDER, ASSETS_FOLDER, PROFILES_FOLDER} do
@@ -194,14 +202,15 @@ local function ensureFolders()
 			end
 		end
 	end
+	if writefile then
+		for _, nomedia in {BASE_FOLDER .. '/.nomedia', ASSETS_FOLDER .. '/.nomedia'} do
+			if not isfile(nomedia) then
+				pcall(writefile, nomedia, '')
+			end
+		end
+	end
 end
 ensureFolders()
-
-local isfile = isfile or function(file)
-	if not readfile then return false end
-	local suc, res = pcall(readfile, file)
-	return suc and res ~= nil and res ~= ''
-end
 
 local safeWriteFile = function(path, data)
 	if writefile then
@@ -289,6 +298,7 @@ end
 
 local function downloadSingleAsset(filename)
 	if failedAssets[filename] then return false end
+	ensureFolders()
 	local localPath = ASSETS_FOLDER .. '/' .. filename
 	if isfile(localPath) then return true end
 	local suc, res = pcall(function()
@@ -296,7 +306,7 @@ local function downloadSingleAsset(filename)
 	end)
 	if not suc or not res or res == '' or res:find('404: Not Found') then
 		failedAssets[filename] = true
-		warn('[RiseUILibrary] Asset indirilemedi (GitHub assets klasorunu kontrol et): ' .. filename)
+		warn('[RiseUILibrary] Asset failed: ' .. filename)
 		return false
 	end
 	safeWriteFile(localPath, res)
@@ -305,6 +315,7 @@ end
 
 local function preloadAssetsParallel(filenames)
 	if not assetfunction or not writefile then return end
+	ensureFolders()
 	local pending = 0
 	for _, name in filenames do
 		if not isfile(ASSETS_FOLDER .. '/' .. name) and not failedAssets[name] then
@@ -452,19 +463,39 @@ local function randomString()
 	return table.concat(array)
 end
 
-local function clampPositionToScreen(obj, targetX, targetY)
+local function setParentScrolling(obj, enabled)
+	local parent = obj.Parent
+	while parent do
+		if parent:IsA('ScrollingFrame') then
+			parent.ScrollingEnabled = enabled
+			break
+		end
+		parent = parent.Parent
+	end
+end
+
+local function clampPositionToContainer(obj, targetX, targetY, currentScale)
 	if not gui then return targetX, targetY end
-	local screen = gui.AbsoluteSize
-	local size = obj.AbsoluteSize
+	local s = currentScale or 1
+	local screen = gui.AbsoluteSize / s
+	local size
+	if obj == mainframe then
+		size = Vector2.new(800, 600)
+	else
+		size = obj.AbsoluteSize / s
+	end
 	local minX = (obj.AnchorPoint.X * size.X) + 4
-	local maxX = math.max(minX, screen.X - ((1 - obj.AnchorPoint.X) * size.X) - 4)
+	local maxX = screen.X - ((1 - obj.AnchorPoint.X) * size.X) - 4
 	local minY = (obj.AnchorPoint.Y * size.Y) + 4
-	local maxY = math.max(minY, screen.Y - ((1 - obj.AnchorPoint.Y) * size.Y) - 4)
-	return math.clamp(targetX, minX, maxX), math.clamp(targetY, minY, maxY)
+	local maxY = screen.Y - ((1 - obj.AnchorPoint.Y) * size.Y) - 4
+	local clampedX = minX <= maxX and math.clamp(targetX, minX, maxX) or math.clamp(targetX, maxX, minX)
+	local clampedY = minY <= maxY and math.clamp(targetY, minY, maxY) or math.clamp(targetY, maxY, minY)
+	return clampedX, clampedY
 end
 
 local function makeDraggable(obj, window, canDragCheck, onDragState, clampToScreen)
 	obj.InputBegan:Connect(function(inputObj)
+		if activeSliderDrag then return end
 		if window and not window.Visible then return end
 		if canDragCheck and not canDragCheck() then return end
 		if
@@ -480,12 +511,14 @@ local function makeDraggable(obj, window, canDragCheck, onDragState, clampToScre
 				startAnchorPos = Vector2.new(obj.Position.X.Offset, obj.Position.Y.Offset)
 			else
 				local inset = (gui and gui.IgnoreGuiInset) and guiService:GetGuiInset() or Vector2.zero
-				startAnchorPos = (obj.AbsolutePosition + inset + (obj.AbsoluteSize * obj.AnchorPoint)) / currentScale
+				local objSize = obj == mainframe and Vector2.new(800 * currentScale, 600 * currentScale) or obj.AbsoluteSize
+				startAnchorPos = (obj.AbsolutePosition + inset + (objSize * obj.AnchorPoint)) / currentScale
 			end
 
 			if onDragState then onDragState(false) end
 
 			local changed = inputService.InputChanged:Connect(function(input)
+				if activeSliderDrag then return end
 				local isMatch = (inputObj.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)
 					or (inputObj.UserInputType == Enum.UserInputType.Touch and input == inputObj)
 				if isMatch then
@@ -500,8 +533,8 @@ local function makeDraggable(obj, window, canDragCheck, onDragState, clampToScre
 						newX = (newX // 3) * 3
 						newY = (newY // 3) * 3
 					end
-					if clampToScreen and not isScaled then
-						newX, newY = clampPositionToScreen(obj, newX, newY)
+					if clampToScreen then
+						newX, newY = clampPositionToContainer(obj, newX, newY, currentScale)
 					end
 					obj.Position = UDim2.fromOffset(newX, newY)
 				end
@@ -536,7 +569,7 @@ local function createMobileButton(buttonapi, position)
 	button.TextScaled = true
 	button.Font = Enum.Font.Gotham
 	button.Parent = mainapi.gui
-	local cx, cy = clampPositionToScreen(button, position.X, position.Y + inset.Y)
+	local cx, cy = clampPositionToContainer(button, position.X, position.Y + inset.Y, 1)
 	button.Position = UDim2.fromOffset(cx, cy)
 
 	local buttonconstraint = Instance.new('UITextSizeConstraint')
@@ -931,6 +964,8 @@ components = {
 		local doubleClick = tick()
 		slider.InputBegan:Connect(function(inputObj)
 			if inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch then
+				activeSliderDrag = true
+				setParentScrolling(slider, false)
 				if doubleClick > tick() then
 					optionapi:Toggle()
 				end
@@ -948,6 +983,8 @@ components = {
 				local ended
 				ended = inputObj.Changed:Connect(function()
 					if inputObj.UserInputState == Enum.UserInputState.End then
+						activeSliderDrag = false
+						setParentScrolling(slider, true)
 						if changed then changed:Disconnect() end
 						if ended then ended:Disconnect() end
 					end
@@ -1214,6 +1251,8 @@ components = {
 
 		slider.InputBegan:Connect(function(inputObj)
 			if inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch then
+				activeSliderDrag = true
+				setParentScrolling(slider, false)
 				local newPosition = math.clamp((inputObj.Position.X - bkg.AbsolutePosition.X) / math.max(bkg.AbsoluteSize.X, 1), 0, 1)
 				optionapi:SetValue(math.floor((optionsettings.Min + span * newPosition) * optionsettings.Decimal) / optionsettings.Decimal, newPosition)
 				local lastValue = optionapi.Value
@@ -1233,6 +1272,8 @@ components = {
 				local ended
 				ended = inputObj.Changed:Connect(function()
 					if inputObj.UserInputState == Enum.UserInputState.End then
+						activeSliderDrag = false
+						setParentScrolling(slider, true)
 						if changed then changed:Disconnect() end
 						if ended then ended:Disconnect() end
 						optionapi:SetValue(lastValue, lastPosition, true)
@@ -1765,6 +1806,8 @@ components = {
 
 		slider.InputBegan:Connect(function(inputObj)
 			if inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch then
+				activeSliderDrag = true
+				setParentScrolling(slider, false)
 				local maxCheck = math.abs(inputObj.Position.X - knobmax.AbsolutePosition.X) < math.abs(inputObj.Position.X - knob.AbsolutePosition.X)
 				local newPosition = math.clamp((inputObj.Position.X - bkg.AbsolutePosition.X) / math.max(bkg.AbsoluteSize.X, 1), 0, 1)
 				optionapi:SetValue(maxCheck, math.floor((optionsettings.Min + span * newPosition) * optionsettings.Decimal) / optionsettings.Decimal, false)
@@ -1781,6 +1824,8 @@ components = {
 				local ended
 				ended = inputObj.Changed:Connect(function()
 					if inputObj.UserInputState == Enum.UserInputState.End then
+						activeSliderDrag = false
+						setParentScrolling(slider, true)
 						if changed then changed:Disconnect() end
 						if ended then ended:Disconnect() end
 						optionapi:SetValue(true, optionapi.ValueMax, true)
@@ -2029,7 +2074,6 @@ function mainapi:CreateCategory(categorysettings)
 		createHighlight(UDim2.fromOffset(buttonsize.X + 49, 30), UDim2.fromOffset(20, relY))
 	end
 
-	local baseIconPos = isImageIcon and UDim2.fromOffset(3, 6) or UDim2.fromOffset(-3, 0)
 	local activeIconPos = isImageIcon and UDim2.fromOffset(8, 6) or UDim2.fromOffset(3, 0)
 
 	function categoryapi:Select()
@@ -2261,8 +2305,17 @@ function mainapi:CreateCategory(categorysettings)
 		local holdTriggered = false
 		local pressStartPos = nil
 
+		local function isInHeader(pos)
+			local effScale = (scale and scale.Scale or 1) * math.max(mainscale.Scale, 0.01)
+			local inset = (gui and gui.IgnoreGuiInset) and guiService:GetGuiInset() or Vector2.zero
+			local localY = (pos.Y - (modulebutton.AbsolutePosition.Y + inset.Y)) / math.max(effScale, 0.1)
+			return localY <= 74
+		end
+
 		modulebutton.InputBegan:Connect(function(inputObj)
+			if activeSliderDrag then return end
 			if inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch then
+				if not isInHeader(inputObj.Position) then return end
 				holdStartTime = os.clock()
 				holdTriggered = false
 				pressStartPos = inputObj.Position
@@ -2271,6 +2324,10 @@ function mainapi:CreateCategory(categorysettings)
 
 				task.spawn(function()
 					while holdStartTime == capturedStart do
+						if activeSliderDrag then
+							holdStartTime = nil
+							break
+						end
 						if (os.clock() - capturedStart) >= 1.1 then
 							holdTriggered = true
 							holdStartTime = nil
@@ -2307,6 +2364,7 @@ function mainapi:CreateCategory(categorysettings)
 		end)
 
 		modulebutton.MouseButton1Click:Connect(function()
+			if activeSliderDrag then return end
 			if holdTriggered then
 				holdTriggered = false
 				return
@@ -2546,7 +2604,7 @@ function mainapi:CreateOverlay(categorysettings)
 	customchildren.BackgroundTransparency = 1
 	customchildren.Parent = scaledgui
 	if not categorysettings.NoDrag then
-		makeDraggable(customchildren, clickgui)
+		makeDraggable(customchildren, clickgui, nil, nil, true)
 		customchildren.Text = ''
 	end
 	categoryapi.Button.Children = customchildren
@@ -2929,7 +2987,7 @@ selected.Parent = mainframe
 mainscale = Instance.new('UIScale')
 mainscale.Parent = mainframe
 addCorner(mainframe)
-makeDraggable(mainframe, clickgui)
+makeDraggable(mainframe, clickgui, nil, nil, true)
 
 sidebar = Instance.new('Frame')
 sidebar.Size = UDim2.new(0, 200, 1, 0)
@@ -2996,19 +3054,29 @@ categoryholder:GetPropertyChangedSignal('CanvasPosition'):Connect(function()
 	end
 end)
 
+local function clampMainframeInViewport()
+	if mainframe and mainframe.Position.X.Scale == 0 and mainframe.Position.Y.Scale == 0 then
+		local s = scale and scale.Scale or 1
+		local cx, cy = clampPositionToContainer(mainframe, mainframe.Position.X.Offset, mainframe.Position.Y.Offset, s)
+		mainframe.Position = UDim2.fromOffset(cx, cy)
+	end
+end
+
 mainapi:Clean(gui:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
 	if mainapi.Scale.Enabled then
 		scale.Scale = math.max(gui.AbsoluteSize.X / 1920, 0.6)
 	end
+	clampMainframeInViewport()
 	if mainapi.MobileToggleButton and mainapi.MobileToggleButton.Parent then
 		local btn = mainapi.MobileToggleButton
-		local cx, cy = clampPositionToScreen(btn, btn.Position.X.Offset, btn.Position.Y.Offset)
+		local cx, cy = clampPositionToContainer(btn, btn.Position.X.Offset, btn.Position.Y.Offset, 1)
 		btn.Position = UDim2.fromOffset(cx, cy)
 	end
 end))
 
 mainapi:Clean(scale:GetPropertyChangedSignal('Scale'):Connect(function()
 	scaledgui.Size = UDim2.fromScale(1 / scale.Scale, 1 / scale.Scale)
+	clampMainframeInViewport()
 	if clickgui.Visible then
 		for _, v in scaledgui:GetDescendants() do
 			if v:IsA('GuiObject') and v.Visible then
@@ -3594,7 +3662,7 @@ local targetinfodragging = targetinfoobj:CreateToggle({
 })
 makeDraggable(targetinfobkg, clickgui, function()
 	return targetinfodragging.Enabled
-end)
+end, nil, true)
 
 local lasthealth, lastmaxhealth, lastvisible = 0, 0, nil
 targetinfo = {
@@ -3663,14 +3731,15 @@ mainapi.Libraries.targetinfo = targetinfo
 function mainapi:UpdateTextGUI(afterload)
 	if not afterload and not mainapi.Loaded then return end
 	if interface.Enabled then
+		textGuiVersion += 1
+		local myVersion = textGuiVersion
+
 		local found = {}
 		for _, v in InterfaceLabels do
 			if v.Enabled then
 				table.insert(found, v.Object.Name)
 			end
-			v.Object:Destroy()
 		end
-		table.clear(InterfaceLabels)
 
 		local entries = {}
 		for i, v in mainapi.Modules do
@@ -3694,84 +3763,120 @@ function mainapi:UpdateTextGUI(afterload)
 			})
 		end
 
-		local info = TweenInfo.new(0.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+		local prepared = {}
 		for _, entry in entries do
 			local i = entry.Name
 			if entry.Enabled or table.find(found, i) then
 				if interfaceshow.Value == 'Exclude render' and entry.Category == 'Render' then continue end
 				if interfaceshow.Value == 'Only bound' and not entry.HasBind then continue end
 
-				local holder = Instance.new('Frame')
-				holder.Name = i
-				holder.Size = UDim2.fromOffset(0, 22)
-				holder.BackgroundTransparency = 0.5
-				holder.BackgroundColor3 = Color3.new()
-				holder.BorderSizePixel = 0
-				holder.Parent = arrayholder
-				local holderbackground = Instance.new('Frame')
 				local extra = entry.ExtraText and interfacesuffix.Enabled and entry.ExtraText() or nil
 				local moduletext = i .. (extra and (' ' .. extra) or '')
 				if interfacelowercase.Enabled then
 					moduletext = moduletext:lower()
 				end
-				holderbackground.Size = UDim2.fromOffset(getfontsize(moduletext, 21, uipallet.Font).X + (extra and 10 or 8), 22)
-				holderbackground.Position = UDim2.fromOffset(-holderbackground.Size.X.Offset, 0)
-				holderbackground.BackgroundColor3 = Color3.new()
-				holderbackground.BackgroundTransparency = interfacebkg.Value == 'Normal' and 0.5 or 1
-				holderbackground.BorderSizePixel = 0
-				holderbackground.Parent = holder
-				local holdertext = Instance.new('TextLabel')
-				holdertext.Size = UDim2.fromScale(1, 1)
-				holdertext.Position = UDim2.fromOffset(extra and -6 or -4, 0)
-				holdertext.BackgroundColor3 = Color3.new()
-				holdertext.BackgroundTransparency = 1
-				holdertext.Text = i .. (extra and (" <font color='rgb(200, 200, 200)'>" .. extra .. '</font>') or '')
-				if interfacelowercase.Enabled then
-					holdertext.Text = holdertext.Text:lower()
-				end
-				holdertext.TextColor3 = uipallet.MainColor
-				holdertext.TextSize = 21
-				holdertext.TextXAlignment = Enum.TextXAlignment.Right
-				holdertext.TextYAlignment = Enum.TextYAlignment.Top
-				holdertext.RichText = true
-				holdertext.FontFace = uipallet.Font
-				holdertext.Parent = holderbackground
-
-				local holderline
-				if interfacebar.Enabled then
-					holderline = Instance.new('ImageLabel')
-					holderline.Size = UDim2.fromOffset(2, 18)
-					holderline.Position = UDim2.new(1, 0, 0, 2)
-					holderline.BackgroundTransparency = 1
-					holderline.Image = getcustomasset('slice.png')
-					holderline.ImageColor3 = uipallet.MainColor
-					holderline.ZIndex = -1
-					holderline.Parent = holderbackground
-					addCorner(holderline, UDim.new(1, 0))
+				local width = getfontsize(moduletext, 21, uipallet.Font).X + (extra and 10 or 8)
+				if myVersion ~= textGuiVersion then
+					return
 				end
 
-				if not table.find(found, i) then
-					holder.Size = UDim2.fromOffset(0, 0)
-					holderbackground.Position = UDim2.fromOffset(15, 0)
-					tween:Tween(holder, info, {Size = UDim2.fromOffset(0, 22)})
-					tween:Tween(holderbackground, info, {Position = UDim2.fromOffset(-holderbackground.Size.X.Offset, 0)})
-				else
-					holder.Size = UDim2.fromOffset(0, 22)
-					holderbackground.Position = UDim2.fromOffset(-holderbackground.Size.X.Offset, 0)
-					if not entry.Enabled then
-						tween:Tween(holder, info, {Size = UDim2.fromOffset(0, 0)})
-						tween:Tween(holderbackground, info, {Position = UDim2.fromOffset(15, 0)})
-					end
-				end
-
-				table.insert(InterfaceLabels, {
-					Object = holder,
-					Text = holdertext,
-					Background = holderbackground,
-					Color = holderline,
-					Enabled = entry.Enabled
+				table.insert(prepared, {
+					Entry = entry,
+					Extra = extra,
+					Width = width
 				})
 			end
+		end
+
+		if myVersion ~= textGuiVersion then
+			return
+		end
+
+		for _, child in arrayholder:GetChildren() do
+			if not child:IsA('UIListLayout') then
+				child:Destroy()
+			end
+		end
+		table.clear(InterfaceLabels)
+
+		local sliceAsset = interfacebar.Enabled and getcustomasset('slice.png') or ''
+		if myVersion ~= textGuiVersion then
+			return
+		end
+
+		local info = TweenInfo.new(0.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+		for _, item in prepared do
+			local entry = item.Entry
+			local i = entry.Name
+			local extra = item.Extra
+
+			local holder = Instance.new('Frame')
+			holder.Name = i
+			holder.Size = UDim2.fromOffset(0, 22)
+			holder.BackgroundTransparency = 0.5
+			holder.BackgroundColor3 = Color3.new()
+			holder.BorderSizePixel = 0
+			holder.Parent = arrayholder
+
+			local holderbackground = Instance.new('Frame')
+			holderbackground.Size = UDim2.fromOffset(item.Width, 22)
+			holderbackground.Position = UDim2.fromOffset(-item.Width, 0)
+			holderbackground.BackgroundColor3 = Color3.new()
+			holderbackground.BackgroundTransparency = interfacebkg.Value == 'Normal' and 0.5 or 1
+			holderbackground.BorderSizePixel = 0
+			holderbackground.Parent = holder
+
+			local holdertext = Instance.new('TextLabel')
+			holdertext.Size = UDim2.fromScale(1, 1)
+			holdertext.Position = UDim2.fromOffset(extra and -6 or -4, 0)
+			holdertext.BackgroundColor3 = Color3.new()
+			holdertext.BackgroundTransparency = 1
+			holdertext.Text = i .. (extra and (" <font color='rgb(200, 200, 200)'>" .. extra .. '</font>') or '')
+			if interfacelowercase.Enabled then
+				holdertext.Text = holdertext.Text:lower()
+			end
+			holdertext.TextColor3 = uipallet.MainColor
+			holdertext.TextSize = 21
+			holdertext.TextXAlignment = Enum.TextXAlignment.Right
+			holdertext.TextYAlignment = Enum.TextYAlignment.Top
+			holdertext.RichText = true
+			holdertext.FontFace = uipallet.Font
+			holdertext.Parent = holderbackground
+
+			local holderline
+			if interfacebar.Enabled then
+				holderline = Instance.new('ImageLabel')
+				holderline.Size = UDim2.fromOffset(2, 18)
+				holderline.Position = UDim2.new(1, 0, 0, 2)
+				holderline.BackgroundTransparency = 1
+				holderline.Image = sliceAsset
+				holderline.ImageColor3 = uipallet.MainColor
+				holderline.ZIndex = -1
+				holderline.Parent = holderbackground
+				addCorner(holderline, UDim.new(1, 0))
+			end
+
+			if not table.find(found, i) then
+				holder.Size = UDim2.fromOffset(0, 0)
+				holderbackground.Position = UDim2.fromOffset(15, 0)
+				tween:Tween(holder, info, {Size = UDim2.fromOffset(0, 22)})
+				tween:Tween(holderbackground, info, {Position = UDim2.fromOffset(-item.Width, 0)})
+			else
+				holder.Size = UDim2.fromOffset(0, 22)
+				holderbackground.Position = UDim2.fromOffset(-item.Width, 0)
+				if not entry.Enabled then
+					tween:Tween(holder, info, {Size = UDim2.fromOffset(0, 0)})
+					tween:Tween(holderbackground, info, {Position = UDim2.fromOffset(15, 0)})
+				end
+			end
+
+			table.insert(InterfaceLabels, {
+				Object = holder,
+				Text = holdertext,
+				Background = holderbackground,
+				Color = holderline,
+				Enabled = entry.Enabled
+			})
 		end
 
 		table.sort(InterfaceLabels, function(a, b)
@@ -3864,7 +3969,7 @@ if inputService.TouchEnabled then
 
 	local initX = math.max(gui.AbsoluteSize.X - 110, 4)
 	local initY = guiService:GetGuiInset().Y + 10
-	local cx, cy = clampPositionToScreen(mobileBtn, initX, initY)
+	local cx, cy = clampPositionToContainer(mobileBtn, initX, initY, 1)
 	mobileBtn.Position = UDim2.fromOffset(cx, cy)
 	addCorner(mobileBtn, UDim.new(0, 12))
 
