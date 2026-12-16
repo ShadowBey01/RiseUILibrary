@@ -60,6 +60,9 @@ local customCategoryOrder = 0
 local searchBoxRef
 local refreshSearchFn
 
+local failedAssets = {}
+local fontBoundsCache = {}
+
 local color = {}
 local tween = {
 	tweens = {},
@@ -172,36 +175,47 @@ local safeReadFile = function(path)
 	return nil
 end
 
-local function createDownloader(text)
-	if not mainapi.Loaded and mainapi.gui then
-		local downloader = mainapi.Downloader
-		if not downloader then
-			downloader = Instance.new('TextLabel')
-			downloader.Size = UDim2.new(1, 0, 0, 40)
-			downloader.BackgroundTransparency = 1
-			downloader.TextStrokeTransparency = 0
-			downloader.TextSize = 20
-			downloader.TextColor3 = Color3.new(1, 1, 1)
-			downloader.FontFace = Font.fromEnum(Enum.Font.Gotham)
-			downloader.Parent = mainapi.gui
-			mainapi.Downloader = downloader
+local function downloadSingleAsset(filename)
+	if failedAssets[filename] then return false end
+	local localPath = ASSETS_FOLDER .. '/' .. filename
+	if isfile(localPath) then return true end
+	local suc, res = pcall(function()
+		return game:HttpGet(GITHUB_RAW_BASE .. filename, true)
+	end)
+	if not suc or not res or res == '' or res:find('404: Not Found') then
+		failedAssets[filename] = true
+		warn('[RiseUILibrary] Asset indirilemedi (GitHub assets klasorunu kontrol et): ' .. filename)
+		return false
+	end
+	safeWriteFile(localPath, res)
+	return true
+end
+
+local function preloadAssetsParallel(filenames)
+	if not assetfunction or not writefile then return end
+	local pending = 0
+	for _, name in filenames do
+		if not isfile(ASSETS_FOLDER .. '/' .. name) and not failedAssets[name] then
+			pending += 1
+			task.spawn(function()
+				downloadSingleAsset(name)
+				pending -= 1
+			end)
 		end
-		downloader.Text = 'Installing ' .. text
+	end
+	local deadline = os.clock() + 4
+	while pending > 0 and os.clock() < deadline do
+		task.wait(0.02)
 	end
 end
 
 local function downloadFile(filename, func)
 	local localPath = ASSETS_FOLDER .. '/' .. filename
 	if not isfile(localPath) then
-		createDownloader(filename)
-		local suc, res = pcall(function()
-			return game:HttpGet(GITHUB_RAW_BASE .. filename, true)
-		end)
-		if not suc or not res or res == '' or res:find('404: Not Found') then
-			warn('[RiseUILibrary] Asset indirilemedi (GitHub assets klasorunu kontrol et): ' .. filename)
+		if failedAssets[filename] then return nil end
+		if not downloadSingleAsset(filename) then
 			return nil
 		end
-		safeWriteFile(localPath, res)
 	end
 	if func and isfile(localPath) then
 		local suc, out = pcall(func, localPath)
@@ -221,8 +235,14 @@ getcustomasset = function(filename)
 end
 
 local getfontsize = function(text, size, font)
+	local str = tostring(text or '')
+	local cacheKey = str .. '|' .. tostring(size) .. '|' .. tostring(font)
+	if fontBoundsCache[cacheKey] then
+		return fontBoundsCache[cacheKey]
+	end
+
 	local execName = identifyexecutor and ({identifyexecutor()})[1] or 'Unknown'
-	fontsize.Text = tostring(text or '')
+	fontsize.Text = str
 	fontsize.Size = size
 	if execName ~= 'Krnl' and execName ~= 'Codex' then
 		if typeof(font) == 'Font' then
@@ -251,7 +271,9 @@ local getfontsize = function(text, size, font)
 	local suc, bounds = pcall(function()
 		return textService:GetTextBoundsAsync(fontsize)
 	end)
-	return suc and bounds or Vector2.new(#tostring(text or '') * (size * 0.55), size)
+	local result = suc and bounds or Vector2.new(#str * (size * 0.55), size)
+	fontBoundsCache[cacheKey] = result
+	return result
 end
 
 local function addCorner(parent, radius)
@@ -327,20 +349,29 @@ local function randomString()
 	return table.concat(array)
 end
 
-local function makeDraggable(obj, window, canDragCheck, onDragState)
+local function clampPositionToScreen(obj, targetX, targetY)
+	if not gui then return targetX, targetY end
+	local screen = gui.AbsoluteSize
+	local size = obj.AbsoluteSize
+	local minX = (obj.AnchorPoint.X * size.X) + 4
+	local maxX = math.max(minX, screen.X - ((1 - obj.AnchorPoint.X) * size.X) - 4)
+	local minY = (obj.AnchorPoint.Y * size.Y) + 4
+	local maxY = math.max(minY, screen.Y - ((1 - obj.AnchorPoint.Y) * size.Y) - 4)
+	return math.clamp(targetX, minX, maxX), math.clamp(targetY, minY, maxY)
+end
+
+local function makeDraggable(obj, window, canDragCheck, onDragState, clampToScreen)
 	obj.InputBegan:Connect(function(inputObj)
 		if window and not window.Visible then return end
 		if canDragCheck and not canDragCheck() then return end
 		if
 			(inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch)
-			and (inputObj.Position.Y - obj.AbsolutePosition.Y < 40 or window)
+			and (inputObj.Position.Y - obj.AbsolutePosition.Y < 40 or window or clampToScreen)
 		then
-			local currentScale = scale and scale.Scale or 1
-			local startPos = inputObj.Position
-			local dragPosition = Vector2.new(
-				(obj.AbsolutePosition.X + (obj.AbsoluteSize.X * obj.AnchorPoint.X)) - inputObj.Position.X,
-				(obj.AbsolutePosition.Y + (obj.AbsoluteSize.Y * obj.AnchorPoint.Y)) - inputObj.Position.Y + guiService:GetGuiInset().Y
-			) / currentScale
+			local isScaled = scaledgui and obj:IsDescendantOf(scaledgui)
+			local currentScale = (isScaled and scale and scale.Scale) or 1
+			local startInput = inputObj.Position
+			local startAnchorPos = (obj.AbsolutePosition + (obj.AbsoluteSize * obj.AnchorPoint)) / currentScale
 
 			if onDragState then onDragState(false) end
 
@@ -349,14 +380,20 @@ local function makeDraggable(obj, window, canDragCheck, onDragState)
 					or (inputObj.UserInputType == Enum.UserInputType.Touch and input == inputObj)
 				if isMatch then
 					local position = input.Position
-					if onDragState and (position - startPos).Magnitude > 6 then
+					if onDragState and (position - startInput).Magnitude > 6 then
 						onDragState(true)
 					end
+					local delta = Vector2.new(position.X - startInput.X, position.Y - startInput.Y) / currentScale
+					local newX = startAnchorPos.X + delta.X
+					local newY = startAnchorPos.Y + delta.Y
 					if inputService:IsKeyDown(Enum.KeyCode.LeftShift) then
-						dragPosition = (dragPosition // 3) * 3
-						position = (position // 3) * 3
+						newX = (newX // 3) * 3
+						newY = (newY // 3) * 3
 					end
-					obj.Position = UDim2.fromOffset((position.X / currentScale) + dragPosition.X, (position.Y / currentScale) + dragPosition.Y)
+					if clampToScreen and not isScaled then
+						newX, newY = clampPositionToScreen(obj, newX, newY)
+					end
+					obj.Position = UDim2.fromOffset(newX, newY)
 				end
 			end)
 
@@ -380,7 +417,6 @@ local function createMobileButton(buttonapi, position)
 	local wasDragged = false
 	local button = Instance.new('TextButton')
 	button.Size = UDim2.fromOffset(48, 48)
-	button.Position = UDim2.fromOffset(position.X, position.Y)
 	button.AnchorPoint = Vector2.new(0.5, 0.5)
 	button.BackgroundColor3 = buttonapi.Enabled and Color3.new(0, 0.7, 0) or Color3.new()
 	button.BackgroundTransparency = 0.4
@@ -389,13 +425,16 @@ local function createMobileButton(buttonapi, position)
 	button.TextScaled = true
 	button.Font = Enum.Font.Gotham
 	button.Parent = mainapi.gui
+	local cx, cy = clampPositionToScreen(button, position.X, position.Y)
+	button.Position = UDim2.fromOffset(cx, cy)
+
 	local buttonconstraint = Instance.new('UITextSizeConstraint')
 	buttonconstraint.MaxTextSize = 14
 	buttonconstraint.Parent = button
 	addCorner(button, UDim.new(1, 0))
 	makeDraggable(button, nil, nil, function(dragged)
 		wasDragged = dragged
-	end)
+	end, true)
 
 	button.MouseButton1Down:Connect(function()
 		heldbutton = true
@@ -407,7 +446,7 @@ local function createMobileButton(buttonapi, position)
 		if heldbutton then
 			buttonapi.Bind = {}
 			button:Destroy()
-			mainapi:CreateNotification('Mobile Bind', buttonapi.Name .. ' butonu kaldirildi', 2)
+			mainapi:CreateNotification('Mobile Bind', buttonapi.Name .. ' removed', 2)
 		end
 	end)
 	button.MouseButton1Up:Connect(function()
@@ -454,6 +493,16 @@ local function writeFont()
 	if not assetfunction or not writefile then
 		return nil
 	end
+	preloadAssetsParallel({
+		'SF-Pro-Rounded-Light.otf',
+		'SF-Pro-Rounded-Regular.otf',
+		'SF-Pro-Rounded-Medium.otf',
+		'Icon-1.ttf',
+		'Icon-3.ttf',
+		'rise.png',
+		'slice.png'
+	})
+
 	local light = getcustomasset('SF-Pro-Rounded-Light.otf')
 	local regular = getcustomasset('SF-Pro-Rounded-Regular.otf')
 	local medium = getcustomasset('SF-Pro-Rounded-Medium.otf')
@@ -611,7 +660,7 @@ mainapi.Libraries = {
 
 local components
 components = {
-	Button = function(optionsettings, children, api)
+	Button = function(optionsettings, children)
 		local button = Instance.new('TextButton')
 		button.Name = optionsettings.Name .. 'Button'
 		button.Size = UDim2.new(1, 0, 0, 28)
@@ -1755,7 +1804,6 @@ end
 
 function mainapi:CreateCategory(categorysettings)
 	local realKey = categorysettings.RealName or categorysettings.Name
-	-- Zorunlu tablar zaten olusturulduysa tekrar olusturmayi engelle
 	if self.Categories[realKey] then
 		return self.Categories[realKey]
 	end
@@ -1780,7 +1828,6 @@ function mainapi:CreateCategory(categorysettings)
 	button.ZIndex = 2
 	button.Parent = categoryholder
 
-	-- Tab siralamasi: Search (-1000) -> Kullanici tablari (1, 2, 3...) -> Themes (9998) -> Settings (9999)
 	if categorysettings._MandatoryOrder then
 		button.LayoutOrder = categorysettings._MandatoryOrder
 	else
@@ -1936,7 +1983,6 @@ function mainapi:CreateCategory(categorysettings)
 		desc.FontFace = uipallet.Font
 		desc.Parent = modulebutton
 
-		-- Mobil + PC uyumlu genisletme butonu
 		local expandBtn = Instance.new('TextButton')
 		expandBtn.Name = 'ExpandButton'
 		expandBtn.Size = UDim2.fromOffset(34, 34)
@@ -2055,7 +2101,6 @@ function mainapi:CreateCategory(categorysettings)
 			})
 		end)
 
-		-- Basili tutma ile Keybind (PC) / Mobil kisayol butonu (Touch), kisa tikla ile Toggle
 		local holdStartTime = nil
 		local holdTriggered = false
 		local pressStartPos = nil
@@ -2076,7 +2121,7 @@ function mainapi:CreateCategory(categorysettings)
 							if isTouch then
 								local pos = pressStartPos or inputService:GetMouseLocation()
 								createMobileButton(moduleapi, Vector2.new(pos.X, pos.Y))
-								mainapi:CreateNotification('Mobile Button', moduleapi.Name .. ' ekrana sabitlendi', 2)
+								mainapi:CreateNotification('Mobile Button', moduleapi.Name .. ' pinned', 2)
 							else
 								if #moduleapi.Bind > 0 then
 									moduleapi:SetBind({})
@@ -2505,10 +2550,6 @@ function mainapi:Load(skipgui, profile)
 		self:Save()
 	end
 
-	if self.Downloader then
-		self.Downloader:Destroy()
-		self.Downloader = nil
-	end
 	self.Loaded = savecheck
 end
 
@@ -2521,7 +2562,6 @@ function mainapi:LoadOptions(object, savedoptions)
 end
 
 function mainapi:Remove(obj)
-	-- Zorunlu dahili moduller/tablar korunur
 	if obj == 'Search' or obj == 'Themes' or obj == 'Settings' or obj == 'RiseInterface' or obj == 'Target Info' then
 		return
 	end
@@ -2617,7 +2657,6 @@ function mainapi:Uninject()
 	loopClean(mainapi)
 end
 
--- ScreenGui Kurulumu
 gui = Instance.new('ScreenGui')
 gui.Name = randomString()
 gui.DisplayOrder = 9999999
@@ -2670,14 +2709,6 @@ scale = Instance.new('UIScale')
 scale.Scale = 1
 scale.Parent = scaledgui
 mainapi.guiscale = scale
-
-local function computeAutoScale()
-	local abs = gui.AbsoluteSize
-	if abs.X <= 0 or abs.Y <= 0 then return 1 end
-	return math.clamp(math.min(abs.X / 1920, abs.Y / 700), 0.42, 1)
-end
-
-scale.Scale = computeAutoScale()
 scaledgui.Size = UDim2.fromScale(1 / scale.Scale, 1 / scale.Scale)
 
 mainframe = Instance.new('Frame')
@@ -2765,16 +2796,23 @@ end)
 
 mainapi:Clean(gui:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
 	if mainapi.Scale.Enabled then
-		scale.Scale = computeAutoScale()
+		scale.Scale = math.max(gui.AbsoluteSize.X / 1920, 0.6)
+	end
+	if mainapi.MobileToggleButton and mainapi.MobileToggleButton.Parent then
+		local btn = mainapi.MobileToggleButton
+		local cx, cy = clampPositionToScreen(btn, btn.AbsolutePosition.X, btn.AbsolutePosition.Y)
+		btn.Position = UDim2.fromOffset(cx, cy)
 	end
 end))
 
 mainapi:Clean(scale:GetPropertyChangedSignal('Scale'):Connect(function()
 	scaledgui.Size = UDim2.fromScale(1 / scale.Scale, 1 / scale.Scale)
-	for _, v in scaledgui:GetDescendants() do
-		if v:IsA('GuiObject') and v.Visible then
-			v.Visible = false
-			v.Visible = true
+	if clickgui.Visible then
+		for _, v in scaledgui:GetDescendants() do
+			if v:IsA('GuiObject') and v.Visible then
+				v.Visible = false
+				v.Visible = true
+			end
 		end
 	end
 end))
@@ -2802,11 +2840,6 @@ mainapi:Clean(clickgui:GetPropertyChangedSignal('Visible'):Connect(function()
 	end
 end))
 
--- ============================================================
--- ZORUNLU TABLAR (Search [ust], Kullanici Tablari [orta], Themes [alt], Settings [en alt])
--- ============================================================
-
--- 1. SEARCH TAB (En ustte, kaldirilamaz, Mobile + PC tam uyumlu)
 local searchCategory = mainapi:CreateCategory({
 	Name = 'Search',
 	RiseIcon = 'U',
@@ -3016,7 +3049,6 @@ do
 	searchBox:GetPropertyChangedSignal('Text'):Connect(refreshSearchFn)
 end
 
--- 2. THEMES TAB (Altta, kaldirilamaz)
 mainapi:CreateCategoryTheme({
 	Name = 'Themes',
 	RiseIcon = 'U',
@@ -3024,7 +3056,6 @@ mainapi:CreateCategoryTheme({
 	_MandatoryOrder = 9998
 })
 
--- 3. SETTINGS TAB (Themes altinda, kaldirilamaz)
 local settingsCategory = mainapi:CreateCategory({
 	Name = 'Settings',
 	RealName = 'Settings',
@@ -3034,16 +3065,11 @@ local settingsCategory = mainapi:CreateCategory({
 
 mainapi.Categories.Main = mainapi:CreateGUI()
 
--- Settings sekmesine dogrudan :CreateButton / :CreateToggle / :CreateSlider vs. cagrilabilmesi icin yonlendirme
 for compName in components do
 	settingsCategory['Create' .. compName] = function(_, optionsettings)
 		return mainapi.Categories.Main['Create' .. compName](mainapi.Categories.Main, optionsettings)
 	end
 end
-
--- ============================================================
--- SETTINGS ICERIGI
--- ============================================================
 
 mainapi.Notifications = mainapi.Categories.Main:CreateToggle({
 	Name = 'Notifications',
@@ -3060,7 +3086,7 @@ mainapi.Scale = mainapi.Categories.Main:CreateToggle({
 			scaleslider.Object.Visible = not callback
 		end
 		if callback then
-			scale.Scale = computeAutoScale()
+			scale.Scale = math.max(gui.AbsoluteSize.X / 1920, 0.6)
 		else
 			scale.Scale = scaleslider.Value
 		end
@@ -3069,8 +3095,8 @@ mainapi.Scale = mainapi.Categories.Main:CreateToggle({
 
 scaleslider = mainapi.Categories.Main:CreateSlider({
 	Name = 'Scale',
-	Min = 0.4,
-	Max = 1.5,
+	Min = 0.1,
+	Max = 2,
 	Decimal = 10,
 	Function = function(val, final)
 		if final and not mainapi.Scale.Enabled then
@@ -3181,10 +3207,6 @@ mainapi.Categories.Main:CreateButton({
 	end
 })
 
--- ============================================================
--- INTERFACE (Watermark + ArrayList)
--- ============================================================
-
 local interface = mainapi:CreateOverlay({
 	Name = 'RiseInterface',
 	Function = function()
@@ -3262,10 +3284,6 @@ arraylayout.FillDirection = Enum.FillDirection.Vertical
 arraylayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
 arraylayout.VerticalAlignment = Enum.VerticalAlignment.Top
 arraylayout.Parent = arrayholder
-
--- ============================================================
--- TARGET INFO OVERLAY
--- ============================================================
 
 local targetinfo
 local targetinfoobj
@@ -3607,12 +3625,17 @@ if inputService.TouchEnabled then
 	local mobileBtn = Instance.new('TextButton')
 	mobileBtn.Name = 'RiseMobileToggle'
 	mobileBtn.Size = UDim2.fromOffset(46, 46)
-	mobileBtn.Position = UDim2.new(1, -110, 0, guiService:GetGuiInset().Y + 10)
+	mobileBtn.AnchorPoint = Vector2.new(0, 0)
 	mobileBtn.BackgroundColor3 = color.Dark(uipallet.Main, 0.05)
 	mobileBtn.BackgroundTransparency = 0.25
 	mobileBtn.Text = ''
 	mobileBtn.AutoButtonColor = false
 	mobileBtn.Parent = gui
+
+	local initX = math.max(gui.AbsoluteSize.X - 110, 4)
+	local initY = guiService:GetGuiInset().Y + 10
+	local cx, cy = clampPositionToScreen(mobileBtn, initX, initY)
+	mobileBtn.Position = UDim2.fromOffset(cx, cy)
 	addCorner(mobileBtn, UDim.new(0, 12))
 
 	local stroke = Instance.new('UIStroke')
@@ -3644,7 +3667,7 @@ if inputService.TouchEnabled then
 
 	makeDraggable(mobileBtn, nil, nil, function(dragged)
 		mobileDragged = dragged
-	end)
+	end, true)
 
 	mobileBtn.MouseButton1Click:Connect(function()
 		if mobileDragged then return end
