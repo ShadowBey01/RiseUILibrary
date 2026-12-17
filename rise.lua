@@ -32,6 +32,8 @@ local LUCIDE_JSON_URL = 'https://raw.githubusercontent.com/frappedevs/lucideblox
 local BASE_FOLDER = 'riseui'
 local ASSETS_FOLDER = BASE_FOLDER .. '/assets'
 local PROFILES_FOLDER = BASE_FOLDER .. '/profiles'
+local CONFIGS_FOLDER = BASE_FOLDER .. '/configs'
+local PLACE_CONFIG_FOLDER = CONFIGS_FOLDER .. '/' .. tostring(mainapi.Place)
 
 local cloneref = cloneref or function(obj) return obj end
 local tweenService = cloneref(game:GetService('TweenService'))
@@ -196,7 +198,7 @@ end
 
 local function ensureFolders()
 	if isfolder and makefolder then
-		for _, folder in {BASE_FOLDER, ASSETS_FOLDER, PROFILES_FOLDER} do
+		for _, folder in {BASE_FOLDER, ASSETS_FOLDER, PROFILES_FOLDER, CONFIGS_FOLDER, PLACE_CONFIG_FOLDER} do
 			if not isfolder(folder) then
 				pcall(makefolder, folder)
 			end
@@ -912,22 +914,24 @@ components = {
 		addCorner(knob, UDim.new(1, 0))
 		optionsettings.Function = optionsettings.Function or function() end
 
-		function optionapi:Save(tab)
-			tab[optionsettings.Name] = {
-				Hue = self.Hue,
-				Sat = self.Sat,
-				Value = self.Value,
-				Opacity = self.Opacity,
-				Rainbow = self.Rainbow
-			}
-		end
-
-		function optionapi:Load(tab)
-			if tab.Rainbow ~= self.Rainbow then
-				self:Toggle()
+		if not optionsettings.NoSave then
+			function optionapi:Save(tab)
+				tab[optionsettings.Name] = {
+					Hue = self.Hue,
+					Sat = self.Sat,
+					Value = self.Value,
+					Opacity = self.Opacity,
+					Rainbow = self.Rainbow
+				}
 			end
-			if self.Hue ~= tab.Hue or self.Sat ~= tab.Sat or self.Value ~= tab.Value or self.Opacity ~= tab.Opacity then
-				self:SetValue(tab.Hue, tab.Sat, tab.Value, tab.Opacity)
+
+			function optionapi:Load(tab)
+				if tab.Rainbow ~= self.Rainbow then
+					self:Toggle()
+				end
+				if self.Hue ~= tab.Hue or self.Sat ~= tab.Sat or self.Value ~= tab.Value or self.Opacity ~= tab.Opacity then
+					self:SetValue(tab.Hue, tab.Sat, tab.Value, tab.Opacity)
+				end
 			end
 		end
 
@@ -1049,13 +1053,15 @@ components = {
 		title.Parent = dropdown
 		optionsettings.Function = optionsettings.Function or function() end
 
-		function optionapi:Save(tab)
-			tab[optionsettings.Name] = {Value = self.Value}
-		end
+		if not optionsettings.NoSave then
+			function optionapi:Save(tab)
+				tab[optionsettings.Name] = {Value = self.Value}
+			end
 
-		function optionapi:Load(tab)
-			if self.Value ~= tab.Value then
-				self:SetValue(tab.Value)
+			function optionapi:Load(tab)
+				if self.Value ~= tab.Value then
+					self:SetValue(tab.Value)
+				end
 			end
 		end
 
@@ -1215,17 +1221,19 @@ components = {
 		optionsettings.Function = optionsettings.Function or function() end
 		optionsettings.Decimal = optionsettings.Decimal or 1
 
-		function optionapi:Save(tab)
-			tab[optionsettings.Name] = {
-				Value = self.Value,
-				Max = self.Max
-			}
-		end
+		if not optionsettings.NoSave then
+			function optionapi:Save(tab)
+				tab[optionsettings.Name] = {
+					Value = self.Value,
+					Max = self.Max
+				}
+			end
 
-		function optionapi:Load(tab)
-			local newval = tab.Value == tab.Max and tab.Max ~= self.Max and self.Max or tab.Value
-			if self.Value ~= newval then
-				self:SetValue(newval, nil, true)
+			function optionapi:Load(tab)
+				local newval = tab.Value == tab.Max and tab.Max ~= self.Max and self.Max or tab.Value
+				if self.Value ~= newval then
+					self:SetValue(newval, nil, true)
+				end
 			end
 		end
 
@@ -1340,13 +1348,15 @@ components = {
 		box.Parent = textbox
 		optionsettings.Function = optionsettings.Function or function() end
 
-		function optionapi:Save(tab)
-			tab[optionsettings.Name] = {Value = self.Value}
-		end
+		if not optionsettings.NoSave then
+			function optionapi:Save(tab)
+				tab[optionsettings.Name] = {Value = self.Value}
+			end
 
-		function optionapi:Load(tab)
-			if self.Value ~= tab.Value then
-				self:SetValue(tab.Value)
+			function optionapi:Load(tab)
+				if self.Value ~= tab.Value then
+					self:SetValue(tab.Value)
+				end
 			end
 		end
 
@@ -1421,17 +1431,19 @@ components = {
 		listChildren.Parent = textlist
 		optionsettings.Function = optionsettings.Function or function() end
 
-		function optionapi:Save(tab)
-			tab[optionsettings.Name] = {
-				List = self.List,
-				ListEnabled = self.ListEnabled
-			}
-		end
+		if not optionsettings.NoSave then
+			function optionapi:Save(tab)
+				tab[optionsettings.Name] = {
+					List = self.List,
+					ListEnabled = self.ListEnabled
+				}
+			end
 
-		function optionapi:Load(tab)
-			self.List = tab.List or {}
-			self.ListEnabled = tab.ListEnabled or {}
-			self:ChangeValue()
+			function optionapi:Load(tab)
+				self.List = tab.List or {}
+				self.ListEnabled = tab.ListEnabled or {}
+				self:ChangeValue()
+			end
 		end
 
 		function optionapi:Color()
@@ -1637,13 +1649,15 @@ components = {
 			mainapi.ArrayListToggles[optionapi.ArrayName] = optionapi
 		end
 
-		function optionapi:Save(tab)
-			tab[optionsettings.Name] = {Enabled = self.Enabled}
-		end
+		if not optionsettings.NoSave then
+			function optionapi:Save(tab)
+				tab[optionsettings.Name] = {Enabled = self.Enabled}
+			end
 
-		function optionapi:Load(tab)
-			if self.Enabled ~= tab.Enabled then
-				self:Toggle()
+			function optionapi:Load(tab)
+				if self.Enabled ~= tab.Enabled then
+					self:Toggle()
+				end
 			end
 		end
 
@@ -1761,19 +1775,21 @@ components = {
 		optionsettings.Decimal = optionsettings.Decimal or 1
 		local random = Random.new()
 
-		function optionapi:Save(tab)
-			tab[optionsettings.Name] = {
-				ValueMin = self.ValueMin,
-				ValueMax = self.ValueMax
-			}
-		end
-
-		function optionapi:Load(tab)
-			if self.ValueMin ~= tab.ValueMin then
-				self:SetValue(false, tab.ValueMin)
+		if not optionsettings.NoSave then
+			function optionapi:Save(tab)
+				tab[optionsettings.Name] = {
+					ValueMin = self.ValueMin,
+					ValueMax = self.ValueMax
+				}
 			end
-			if self.ValueMax ~= tab.ValueMax then
-				self:SetValue(true, tab.ValueMax)
+
+			function optionapi:Load(tab)
+				if self.ValueMin ~= tab.ValueMin then
+					self:SetValue(false, tab.ValueMin)
+				end
+				if self.ValueMax ~= tab.ValueMax then
+					self:SetValue(true, tab.ValueMax)
+				end
 			end
 		end
 
@@ -2133,6 +2149,7 @@ function mainapi:CreateCategory(categorysettings)
 
 	function categoryapi:CreateModule(modulesettings)
 		local moduleapi = {
+			Type = 'Module',
 			Enabled = false,
 			Options = {},
 			Bind = {},
@@ -2141,7 +2158,8 @@ function mainapi:CreateCategory(categorysettings)
 			Name = modulesettings.Name,
 			Tooltip = modulesettings.Tooltip or 'None',
 			Category = categorysettings.Name,
-			CategoryRealName = realKey
+			CategoryRealName = realKey,
+			ExpandOnly = modulesettings.ExpandOnly == true
 		}
 		mainapi:Remove(modulesettings.Name)
 
@@ -2247,6 +2265,10 @@ function mainapi:CreateCategory(categorysettings)
 		end
 
 		function moduleapi:Toggle(multiple)
+			if self.ExpandOnly then
+				self:SetExpanded()
+				return
+			end
 			fixThread()
 			self.Enabled = not self.Enabled
 			tween:Tween(mtitle, TweenInfo.new(0.1), {
@@ -2277,6 +2299,11 @@ function mainapi:CreateCategory(categorysettings)
 				return v(optionsettings, modulechildren, moduleapi)
 			end
 		end
+
+		function moduleapi:configsetup()
+			return mainapi:configsetup(self)
+		end
+		moduleapi.ConfigSetup = moduleapi.configsetup
 
 		mwindowlist:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
 			fixThread()
@@ -2313,7 +2340,7 @@ function mainapi:CreateCategory(categorysettings)
 		end
 
 		modulebutton.InputBegan:Connect(function(inputObj)
-			if activeSliderDrag then return end
+			if activeSliderDrag or moduleapi.ExpandOnly then return end
 			if inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch then
 				if not isInHeader(inputObj.Position) then return end
 				holdStartTime = os.clock()
@@ -2406,6 +2433,11 @@ function mainapi:CreateCategory(categorysettings)
 
 		return moduleapi
 	end
+
+	function categoryapi:configsetup()
+		return mainapi:configsetup(self)
+	end
+	categoryapi.ConfigSetup = categoryapi.configsetup
 
 	button.MouseButton1Click:Connect(function()
 		categoryapi:Select()
@@ -2756,6 +2788,281 @@ function mainapi:CreateNotification(title, text, duration, iconName, continued)
 	end)
 end
 
+local function sanitizeConfigName(name)
+	local cleaned = tostring(name or ''):gsub('^%s+', ''):gsub('%s+$', ''):gsub('[/\\:*?"<>|]', '')
+	return cleaned
+end
+
+local CONFIG_INDEX_PATH = PROFILES_FOLDER .. '/configs_' .. tostring(mainapi.Place) .. '.json'
+local AUTOLOAD_PATH = PROFILES_FOLDER .. '/autoload_' .. tostring(mainapi.Place) .. '.txt'
+local configSetupInstance = nil
+local autoLoadScheduled = false
+
+local function getSavedConfigList()
+	local names = {'default'}
+	local seen = {default = true}
+
+	local indexList = isfile(CONFIG_INDEX_PATH) and loadJson(CONFIG_INDEX_PATH)
+	if type(indexList) == 'table' then
+		for _, v in indexList do
+			if type(v) == 'string' and v ~= '' and not seen[v] then
+				seen[v] = true
+				table.insert(names, v)
+			end
+		end
+	end
+
+	if listfiles and isfolder and isfolder(PLACE_CONFIG_FOLDER) then
+		local ok, files = pcall(listfiles, PLACE_CONFIG_FOLDER)
+		if ok and type(files) == 'table' then
+			for _, f in files do
+				local fname = tostring(f):match('([^/\\]+)%.json$')
+				if fname and fname ~= '' and not seen[fname] then
+					seen[fname] = true
+					table.insert(names, fname)
+				end
+			end
+		end
+	end
+
+	return names
+end
+
+local function writeConfigIndex(list)
+	safeWriteFile(CONFIG_INDEX_PATH, httpService:JSONEncode(list))
+end
+
+local function getAutoLoadConfigName()
+	if isfile(AUTOLOAD_PATH) then
+		local name = sanitizeConfigName(safeReadFile(AUTOLOAD_PATH) or '')
+		if name ~= '' then
+			return name
+		end
+	end
+	return ''
+end
+
+function mainapi:SaveConfig(configName)
+	local clean = sanitizeConfigName(configName)
+	if clean == '' then
+		clean = 'default'
+	end
+	local data = {
+		Modules = {},
+		Theme = self.Categories.Themes and self.Categories.Themes.Theme or nil
+	}
+	for modName, mod in self.Modules do
+		if modName == 'Settings' or modName == 'RiseInterface' or modName == 'Target Info' or mod.ExpandOnly then
+			continue
+		end
+		data.Modules[modName] = {
+			Enabled = mod.Enabled,
+			Bind = (mod.Bind and mod.Bind.Button) and {Mobile = true, X = mod.Bind.Button.Position.X.Offset, Y = mod.Bind.Button.Position.Y.Offset} or mod.Bind,
+			Options = self:SaveOptions(mod, true)
+		}
+	end
+
+	safeWriteFile(PLACE_CONFIG_FOLDER .. '/' .. clean .. '.json', httpService:JSONEncode(data))
+	local list = getSavedConfigList()
+	if not table.find(list, clean) then
+		table.insert(list, clean)
+	end
+	writeConfigIndex(list)
+	return clean, list
+end
+
+function mainapi:LoadConfig(configName)
+	local clean = sanitizeConfigName(configName)
+	if clean == '' then
+		clean = 'default'
+	end
+	local path = PLACE_CONFIG_FOLDER .. '/' .. clean .. '.json'
+	if not isfile(path) then
+		return false
+	end
+	local data = loadJson(path)
+	if not data then
+		return false
+	end
+
+	if data.Theme and self.Categories.Themes then
+		self.Categories.Themes:SetTheme(data.Theme)
+	end
+
+	for modName, saved in data.Modules or {} do
+		local mod = self.Modules[modName]
+		if not mod then continue end
+		if mod.Options and saved.Options then
+			self:LoadOptions(mod, saved.Options)
+		end
+		if saved.Enabled ~= nil and saved.Enabled ~= mod.Enabled then
+			mod:Toggle(true)
+		end
+		if saved.Bind then
+			mod:SetBind(saved.Bind)
+		end
+	end
+
+	self:UpdateTextGUI(true)
+	if refreshSearchFn then
+		refreshSearchFn()
+	end
+	return true
+end
+
+function mainapi:RemoveConfig(configName)
+	local clean = sanitizeConfigName(configName)
+	if clean == '' or clean == 'default' then
+		return false, 'Cannot remove default config'
+	end
+	local path = PLACE_CONFIG_FOLDER .. '/' .. clean .. '.json'
+	if isfile(path) and delfile then
+		pcall(delfile, path)
+	end
+	local list = getSavedConfigList()
+	local idx = table.find(list, clean)
+	if idx then
+		table.remove(list, idx)
+	end
+	writeConfigIndex(list)
+	if getAutoLoadConfigName() == clean then
+		if delfile and isfile(AUTOLOAD_PATH) then
+			pcall(delfile, AUTOLOAD_PATH)
+		else
+			safeWriteFile(AUTOLOAD_PATH, '')
+		end
+	end
+	return true, list
+end
+
+function mainapi.configsetup(arg1, arg2)
+	local target = (arg1 == mainapi) and arg2 or arg1
+	if configSetupInstance then
+		return configSetupInstance
+	end
+
+	local configModule
+	if type(target) == 'table' and target.Type == 'Module' then
+		configModule = target
+	else
+		local targetCategory = (type(target) == 'table' and target.CreateModule) and target or mainapi.Categories.Settings
+		configModule = targetCategory:CreateModule({
+			Name = 'Config',
+			Tooltip = 'Save, load, autoload and remove configurations.',
+			ExpandOnly = true,
+			ExtraText = function()
+				local auto = getAutoLoadConfigName()
+				return auto ~= '' and ('Auto: ' .. auto) or nil
+			end
+		})
+	end
+
+	local initialList = getSavedConfigList()
+	local autoName = getAutoLoadConfigName()
+	local defaultSelect = (autoName ~= '' and table.find(initialList, autoName)) and autoName or 'default'
+
+	local nameInput = configModule:CreateTextBox({
+		Name = 'Config Name',
+		Default = '',
+		Placeholder = 'Enter config name...',
+		NoSave = true
+	})
+
+	local configDropdown = configModule:CreateDropdown({
+		Name = 'Config',
+		List = initialList,
+		Default = defaultSelect,
+		NoSave = true
+	})
+
+	configModule:CreateButton({
+		Name = 'Save',
+		Function = function()
+			local typed = sanitizeConfigName(nameInput.Value)
+			local targetName = typed ~= '' and typed or configDropdown.Value
+			local savedName, updatedList = mainapi:SaveConfig(targetName)
+			configDropdown:Change(updatedList)
+			configDropdown:SetValue(savedName)
+			nameInput:SetValue('')
+			mainapi:CreateNotification('Config', 'Saved: ' .. savedName, 2)
+		end
+	})
+
+	configModule:CreateButton({
+		Name = 'Load',
+		Function = function()
+			local targetName = configDropdown.Value
+			local ok = mainapi:LoadConfig(targetName)
+			if ok then
+				mainapi:CreateNotification('Config', 'Loaded: ' .. targetName, 2)
+			else
+				mainapi:CreateNotification('Config', 'Config not found: ' .. targetName, 2)
+			end
+		end
+	})
+
+	configModule:CreateButton({
+		Name = 'AutoLoad',
+		Function = function()
+			local selected = configDropdown.Value
+			local currentAuto = getAutoLoadConfigName()
+			if currentAuto == selected then
+				if delfile and isfile(AUTOLOAD_PATH) then
+					pcall(delfile, AUTOLOAD_PATH)
+				else
+					safeWriteFile(AUTOLOAD_PATH, '')
+				end
+				mainapi:CreateNotification('Config', 'AutoLoad disabled', 2)
+			else
+				if not isfile(PLACE_CONFIG_FOLDER .. '/' .. selected .. '.json') then
+					mainapi:SaveConfig(selected)
+				end
+				safeWriteFile(AUTOLOAD_PATH, selected)
+				mainapi:CreateNotification('Config', 'AutoLoad set to: ' .. selected, 2)
+			end
+		end
+	})
+
+	configModule:CreateButton({
+		Name = 'Remove',
+		Function = function()
+			local targetName = configDropdown.Value
+			local ok, result = mainapi:RemoveConfig(targetName)
+			if ok then
+				configDropdown:Change(result)
+				configDropdown:SetValue('default')
+				mainapi:CreateNotification('Config', 'Removed: ' .. targetName, 2)
+			else
+				mainapi:CreateNotification('Config', tostring(result), 2)
+			end
+		end
+	})
+
+	configSetupInstance = {
+		Module = configModule,
+		Input = nameInput,
+		Dropdown = configDropdown
+	}
+
+	if not autoLoadScheduled then
+		autoLoadScheduled = true
+		task.delay(0.6, function()
+			if mainapi.Loaded == nil then return end
+			local autoCfg = getAutoLoadConfigName()
+			if autoCfg ~= '' and isfile(PLACE_CONFIG_FOLDER .. '/' .. autoCfg .. '.json') then
+				if mainapi:LoadConfig(autoCfg) then
+					configDropdown:SetValue(autoCfg)
+					mainapi:CreateNotification('Config', 'AutoLoaded: ' .. autoCfg, 2.5)
+				end
+			end
+		end)
+	end
+
+	return configSetupInstance
+end
+
+mainapi.ConfigSetup = mainapi.configsetup
+
 function mainapi:Load(skipgui, profile)
 	local guidata = {}
 	local savecheck = true
@@ -2817,12 +3124,14 @@ function mainapi:LoadOptions(object, savedoptions)
 	for i, v in savedoptions do
 		local option = object.Options[i]
 		if not option then continue end
-		option:Load(v)
+		if option.Load then
+			option:Load(v)
+		end
 	end
 end
 
 function mainapi:Remove(obj)
-	if obj == 'Search' or obj == 'Themes' or obj == 'Settings' or obj == 'RiseInterface' or obj == 'Target Info' then
+	if obj == 'Search' or obj == 'Themes' or obj == 'Settings' or obj == 'RiseInterface' or obj == 'Target Info' or obj == 'Config' then
 		return
 	end
 	local tab = (self.Modules[obj] and self.Modules or self.Legit.Modules[obj] and self.Legit.Modules)
@@ -3743,7 +4052,7 @@ function mainapi:UpdateTextGUI(afterload)
 
 		local entries = {}
 		for i, v in mainapi.Modules do
-			if i ~= 'RiseInterface' and i ~= 'Settings' and i ~= 'Target Info' then
+			if i ~= 'RiseInterface' and i ~= 'Settings' and i ~= 'Target Info' and not v.ExpandOnly then
 				table.insert(entries, {
 					Name = i,
 					Enabled = v.Enabled,
