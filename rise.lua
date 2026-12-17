@@ -23,7 +23,12 @@ local mainapi = {
 	Scale = {Enabled = true, Value = 1},
 	ToggleNotifications = {Enabled = true},
 	ThreadFix = setthreadidentity and true or false,
-	Version = '6.1.30',
+	ScriptName = 'Rise',
+	Version = 'SOFTWARE',
+	Theme = 'Satin',
+	PCOpenKeybind = 'RSHIFT',
+	MobileButtonEnabled = true,
+	OnlyMobile = false,
 	Windows = {}
 }
 
@@ -54,6 +59,9 @@ local scaledgui
 local mainframe
 local mainscale
 local sidebar
+local swatermark
+local swatermarkversion
+local watermark
 local categoryholder
 local categoryhighlight
 local lastSelected
@@ -68,6 +76,46 @@ local textGuiVersion = 0
 
 local failedAssets = {}
 local fontBoundsCache = {}
+
+local KeybindAliases = {
+	RSHIFT = 'RightShift',
+	RIGHTSHIFT = 'RightShift',
+	LSHIFT = 'LeftShift',
+	LEFTSHIFT = 'LeftShift',
+	RCTRL = 'RightControl',
+	RIGHTCTRL = 'RightControl',
+	RIGHTCONTROL = 'RightControl',
+	LCTRL = 'LeftControl',
+	LEFTCTRL = 'LeftControl',
+	LEFTCONTROL = 'LeftControl',
+	RALT = 'RightAlt',
+	RIGHTALT = 'RightAlt',
+	LALT = 'LeftAlt',
+	LEFTALT = 'LeftAlt',
+	INS = 'Insert',
+	DEL = 'Delete',
+	ESC = 'Escape',
+	ENTER = 'Return'
+}
+
+local function resolveKeybindName(keyInput)
+	if not keyInput or keyInput == '' then return nil end
+	if typeof(keyInput) == 'EnumItem' and keyInput.EnumType == Enum.KeyCode then
+		return keyInput.Name
+	end
+	local raw = tostring(keyInput):gsub('^%s+', ''):gsub('%s+$', '')
+	if raw == '' then return nil end
+	local upper = raw:upper()
+	if KeybindAliases[upper] then
+		return KeybindAliases[upper]
+	end
+	for _, item in Enum.KeyCode:GetEnumItems() do
+		if item.Name:upper() == upper then
+			return item.Name
+		end
+	end
+	return raw
+end
 
 local LucideIcons = {}
 local PendingLucideImages = {}
@@ -554,7 +602,7 @@ local function makeDraggable(obj, window, canDragCheck, onDragState, clampToScre
 end
 
 local function createMobileButton(buttonapi, position)
-	if not inputService.TouchEnabled then return end
+	if not inputService.TouchEnabled and not mainapi.OnlyMobile then return end
 	if buttonapi.Bind and buttonapi.Bind.Button then
 		buttonapi.Bind.Button:Destroy()
 	end
@@ -2358,7 +2406,7 @@ function mainapi:CreateCategory(categorysettings)
 						if (os.clock() - capturedStart) >= 1.1 then
 							holdTriggered = true
 							holdStartTime = nil
-							if isTouch then
+							if isTouch or mainapi.OnlyMobile then
 								local pos = pressStartPos or inputService:GetMouseLocation()
 								createMobileButton(moduleapi, Vector2.new(pos.X, pos.Y))
 								mainapi:CreateNotification('Mobile Button', moduleapi.Name .. ' pinned', 2)
@@ -2461,7 +2509,7 @@ function mainapi:CreateCategoryTheme(categorysettings)
 	local colorsort
 	local categoryapi = self:CreateCategory(categorysettings)
 	categoryapi.Type = 'CategoryTheme'
-	categoryapi.Theme = 'Steel Fade'
+	categoryapi.Theme = 'Satin'
 	local scrollframe = categoryapi.Children
 	local sortlabel = Instance.new('TextLabel')
 	sortlabel.Size = UDim2.fromOffset(404, 15)
@@ -2507,8 +2555,9 @@ function mainapi:CreateCategoryTheme(categorysettings)
 		if uipallet.SelectedTheme then
 			uipallet.SelectedTheme.TextColor3 = uipallet.Text
 		end
-		val = uipallet.Themes[val] and val or 'Steel Fade'
+		val = uipallet.Themes[val] and val or 'Satin'
 		self.Theme = val
+		mainapi.Theme = val
 		local obj
 		for i, v in uipallet.ThemeObjects do
 			if v == uipallet.Themes[val][1] then
@@ -2591,7 +2640,7 @@ function mainapi:CreateCategoryTheme(categorysettings)
 		namelabel.FontFace = uipallet.Font
 		namelabel.ZIndex = 2
 		namelabel.Parent = button
-		if title == 'Steel Fade' then
+		if title == 'Satin' then
 			uipallet.SelectedTheme = namelabel
 		end
 
@@ -3312,11 +3361,11 @@ scorner.Position = UDim2.new(1, -20, 0, 0)
 scorner.Size = UDim2.new(0, 20, 1, 0)
 scorner.Parent = sidebar
 
-local swatermark = Instance.new('TextLabel')
+swatermark = Instance.new('TextLabel')
 swatermark.Size = UDim2.fromOffset(70, 40)
 swatermark.Position = UDim2.fromOffset(28, 22)
 swatermark.BackgroundTransparency = 1
-swatermark.Text = 'Risе'
+swatermark.Text = mainapi.ScriptName
 swatermark.TextColor3 = uipallet.Text
 swatermark.TextSize = 38
 swatermark.TextXAlignment = Enum.TextXAlignment.Left
@@ -3324,13 +3373,13 @@ swatermark.TextYAlignment = Enum.TextYAlignment.Top
 swatermark.FontFace = uipallet.Font
 swatermark.Parent = sidebar
 
-local swatermarkversion = Instance.new('TextLabel')
-swatermarkversion.Size = UDim2.fromOffset(70, 40)
-swatermarkversion.Position = UDim2.fromOffset(85, 20)
+swatermarkversion = Instance.new('TextLabel')
+swatermarkversion.Size = UDim2.fromOffset(100, 40)
+swatermarkversion.Position = UDim2.fromOffset(85, 22)
 swatermarkversion.BackgroundTransparency = 1
 swatermarkversion.Text = mainapi.Version
 swatermarkversion.TextColor3 = uipallet.MainColor
-swatermarkversion.TextSize = 18
+swatermarkversion.TextSize = 14
 swatermarkversion.TextXAlignment = Enum.TextXAlignment.Left
 swatermarkversion.TextYAlignment = Enum.TextYAlignment.Top
 swatermarkversion.FontFace = uipallet.Font
@@ -3398,7 +3447,7 @@ end))
 
 mainapi:Clean(clickgui:GetPropertyChangedSignal('Visible'):Connect(function()
 	mainapi:UpdateGUI(mainapi.GUIColor.Hue, mainapi.GUIColor.Sat, mainapi.GUIColor.Value, true)
-	if clickgui.Visible and inputService.MouseEnabled then
+	if clickgui.Visible and inputService.MouseEnabled and not mainapi.OnlyMobile then
 		task.spawn(function()
 			repeat
 				local visibleCheck = clickgui.Visible
@@ -3628,7 +3677,7 @@ do
 	searchBox:GetPropertyChangedSignal('Text'):Connect(refreshSearchFn)
 end
 
-mainapi:CreateCategoryTheme({
+local themesCategory = mainapi:CreateCategoryTheme({
 	Name = 'Themes',
 	RiseIcon = 'U',
 	Font = 3,
@@ -3838,11 +3887,11 @@ mainapi.ToggleNotifications = interface:CreateToggle({
 interface:Toggle()
 
 local InterfaceLabels = {}
-local watermark = Instance.new('TextLabel')
-watermark.Size = UDim2.fromOffset(70, 40)
+watermark = Instance.new('TextLabel')
+watermark.Size = UDim2.fromOffset(120, 46)
 watermark.Position = UDim2.fromOffset(12, guiService:GetGuiInset().Y + 5)
 watermark.BackgroundTransparency = 1
-watermark.Text = 'Rise'
+watermark.Text = mainapi.ScriptName
 watermark.TextColor3 = Color3.new(1, 1, 1)
 watermark.TextSize = 43
 watermark.TextXAlignment = Enum.TextXAlignment.Left
@@ -4264,68 +4313,164 @@ function mainapi:UpdateGUI(_, _, _, default)
 	end
 end
 
-if inputService.TouchEnabled then
-	local mobileDragged = false
-	local mobileBtn = Instance.new('TextButton')
-	mobileBtn.Name = 'RiseMobileToggle'
-	mobileBtn.Size = UDim2.fromOffset(46, 46)
-	mobileBtn.AnchorPoint = Vector2.new(0, 0)
-	mobileBtn.BackgroundColor3 = color.Dark(uipallet.Main, 0.05)
-	mobileBtn.BackgroundTransparency = 0.25
-	mobileBtn.Text = ''
-	mobileBtn.AutoButtonColor = false
-	mobileBtn.Parent = gui
-
-	local initX = math.max(gui.AbsoluteSize.X - 110, 4)
-	local initY = guiService:GetGuiInset().Y + 10
-	local cx, cy = clampPositionToContainer(mobileBtn, initX, initY, 1)
-	mobileBtn.Position = UDim2.fromOffset(cx, cy)
-	addCorner(mobileBtn, UDim.new(0, 12))
-
-	local stroke = Instance.new('UIStroke')
-	stroke.Color = uipallet.MainColor
-	stroke.Thickness = 1.5
-	stroke.Transparency = 0.35
-	stroke.Parent = mobileBtn
-
-	local riseAsset = getcustomasset('rise.png')
-	if riseAsset ~= '' then
-		local image = Instance.new('ImageLabel')
-		image.Size = UDim2.fromOffset(34, 34)
-		image.Position = UDim2.fromScale(0.5, 0.5)
-		image.AnchorPoint = Vector2.new(0.5, 0.5)
-		image.BackgroundTransparency = 1
-		image.Image = riseAsset
-		image.ScaleType = Enum.ScaleType.Fit
-		image.Parent = mobileBtn
-	else
-		local fallback = Instance.new('TextLabel')
-		fallback.Size = UDim2.fromScale(1, 1)
-		fallback.BackgroundTransparency = 1
-		fallback.Text = 'R'
-		fallback.TextColor3 = uipallet.MainColor
-		fallback.TextSize = 24
-		fallback.FontFace = uipallet.FontSemiBold
-		fallback.Parent = mobileBtn
+local function updateBranding(scriptName, versionText)
+	local cleanName = tostring(scriptName or ''):gsub('^%s+', ''):gsub('%s+$', '')
+	if cleanName == '' then
+		cleanName = 'Rise'
+	end
+	local cleanVer = tostring(versionText or ''):gsub('^%s+', ''):gsub('%s+$', '')
+	if cleanVer == '' then
+		cleanVer = 'SOFTWARE'
 	end
 
-	makeDraggable(mobileBtn, nil, nil, function(dragged)
-		mobileDragged = dragged
-	end, true)
+	mainapi.ScriptName = cleanName
+	mainapi.Version = cleanVer
 
-	mobileBtn.MouseButton1Click:Connect(function()
-		if mobileDragged then return end
-		mainapi:ToggleGUI()
-	end)
-	mainapi.MobileToggleButton = mobileBtn
+	if watermark then
+		watermark.Text = cleanName
+		local hudBounds = getfontsize(cleanName, 43, uipallet.FontSemiBold)
+		watermark.Size = UDim2.fromOffset(hudBounds.X + 20, 46)
+	end
+
+	if swatermark and swatermarkversion then
+		local nameSize = 38
+		local verSize = 14
+		local nameBounds = getfontsize(cleanName, nameSize, uipallet.Font)
+		local verBounds = getfontsize(cleanVer, verSize, uipallet.Font)
+		while (nameBounds.X + 6 + verBounds.X) > 164 and nameSize > 20 do
+			nameSize -= 2
+			verSize = math.max(11, verSize - 1)
+			nameBounds = getfontsize(cleanName, nameSize, uipallet.Font)
+			verBounds = getfontsize(cleanVer, verSize, uipallet.Font)
+		end
+
+		swatermark.Text = cleanName
+		swatermark.TextSize = nameSize
+		swatermark.Size = UDim2.fromOffset(nameBounds.X + 4, 40)
+
+		swatermarkversion.Text = cleanVer
+		swatermarkversion.TextSize = verSize
+		swatermarkversion.Position = UDim2.fromOffset(28 + nameBounds.X + 6, 22)
+		swatermarkversion.Size = UDim2.fromOffset(math.max(verBounds.X + 10, 60), 30)
+	end
 end
+
+local function syncMobileToggleButton()
+	local shouldShow = mainapi.OnlyMobile or (inputService.TouchEnabled and mainapi.MobileButtonEnabled)
+	if shouldShow then
+		if not mainapi.MobileToggleButton or not mainapi.MobileToggleButton.Parent then
+			local mobileDragged = false
+			local mobileBtn = Instance.new('TextButton')
+			mobileBtn.Name = 'RiseMobileToggle'
+			mobileBtn.Size = UDim2.fromOffset(46, 46)
+			mobileBtn.AnchorPoint = Vector2.new(0, 0)
+			mobileBtn.BackgroundColor3 = color.Dark(uipallet.Main, 0.05)
+			mobileBtn.BackgroundTransparency = 0.25
+			mobileBtn.Text = ''
+			mobileBtn.AutoButtonColor = false
+			mobileBtn.Parent = gui
+
+			local initX = math.max(gui.AbsoluteSize.X - 110, 4)
+			local initY = guiService:GetGuiInset().Y + 10
+			local cx, cy = clampPositionToContainer(mobileBtn, initX, initY, 1)
+			mobileBtn.Position = UDim2.fromOffset(cx, cy)
+			addCorner(mobileBtn, UDim.new(0, 12))
+
+			local stroke = Instance.new('UIStroke')
+			stroke.Color = uipallet.MainColor
+			stroke.Thickness = 1.5
+			stroke.Transparency = 0.35
+			stroke.Parent = mobileBtn
+
+			local riseAsset = getcustomasset('rise.png')
+			if riseAsset ~= '' then
+				local image = Instance.new('ImageLabel')
+				image.Size = UDim2.fromOffset(34, 34)
+				image.Position = UDim2.fromScale(0.5, 0.5)
+				image.AnchorPoint = Vector2.new(0.5, 0.5)
+				image.BackgroundTransparency = 1
+				image.Image = riseAsset
+				image.ScaleType = Enum.ScaleType.Fit
+				image.Parent = mobileBtn
+			else
+				local fallback = Instance.new('TextLabel')
+				fallback.Size = UDim2.fromScale(1, 1)
+				fallback.BackgroundTransparency = 1
+				fallback.Text = mainapi.ScriptName:sub(1, 1):upper()
+				fallback.TextColor3 = uipallet.MainColor
+				fallback.TextSize = 24
+				fallback.FontFace = uipallet.FontSemiBold
+				fallback.Parent = mobileBtn
+			end
+
+			makeDraggable(mobileBtn, nil, nil, function(dragged)
+				mobileDragged = dragged
+			end, true)
+
+			mobileBtn.MouseButton1Click:Connect(function()
+				if mobileDragged then return end
+				mainapi:ToggleGUI()
+			end)
+			mainapi.MobileToggleButton = mobileBtn
+		end
+		mainapi.MobileToggleButton.Visible = true
+	else
+		if mainapi.MobileToggleButton then
+			mainapi.MobileToggleButton:Destroy()
+			mainapi.MobileToggleButton = nil
+		end
+	end
+end
+
+function mainapi:Setup(options)
+	options = type(options) == 'table' and options or {}
+
+	local name = options.Name or options.ScriptName or options.Title or self.ScriptName
+	local ver = options.Version
+	if ver == nil or tostring(ver):gsub('%s+', '') == '' then
+		ver = 'SOFTWARE'
+	end
+	local themeName = options.Theme or self.Theme or 'Satin'
+	local onlyMobile = options.OnlyMobile == true
+	local mobileBtn = options.MobileButton ~= nil and options.MobileButton or true
+	local pcKey = options.PCOpenKeybind or options.Keybind or self.PCOpenKeybind or 'RSHIFT'
+
+	self.OnlyMobile = onlyMobile
+	self.MobileButtonEnabled = mobileBtn
+	self.PCOpenKeybind = pcKey
+
+	if onlyMobile then
+		self.Keybind = {}
+	else
+		local resolved = resolveKeybindName(pcKey)
+		self.Keybind = resolved and {resolved} or {}
+	end
+
+	updateBranding(name, ver)
+	if themesCategory then
+		themesCategory:SetTheme(themeName)
+	end
+	syncMobileToggleButton()
+
+	return self
+end
+mainapi.setup = mainapi.Setup
+
+mainapi:Setup({
+	Name = 'Rise',
+	Version = 'SOFTWARE',
+	Theme = 'Satin',
+	PCOpenKeybind = 'RSHIFT',
+	MobileButton = true,
+	OnlyMobile = false
+})
 
 mainapi:Clean(inputService.InputBegan:Connect(function(inputObj)
 	if not inputService:GetFocusedTextBox() and inputObj.KeyCode ~= Enum.KeyCode.Unknown then
 		table.insert(mainapi.HeldKeybinds, inputObj.KeyCode.Name)
 		if mainapi.Binding then return end
 
-		if checkKeybinds(mainapi.HeldKeybinds, mainapi.Keybind, inputObj.KeyCode.Name) then
+		if not mainapi.OnlyMobile and #mainapi.Keybind > 0 and checkKeybinds(mainapi.HeldKeybinds, mainapi.Keybind, inputObj.KeyCode.Name) then
 			mainapi:ToggleGUI()
 		end
 
