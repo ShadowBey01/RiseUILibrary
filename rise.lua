@@ -47,6 +47,8 @@ local textService = cloneref(game:GetService('TextService'))
 local guiService = cloneref(game:GetService('GuiService'))
 local httpService = cloneref(game:GetService('HttpService'))
 local runService = cloneref(game:GetService('RunService'))
+local playersService = cloneref(game:GetService('Players'))
+local workspaceService = cloneref(game:GetService('Workspace'))
 
 local fontsize = Instance.new('GetTextBoundsParams')
 fontsize.Width = math.huge
@@ -3246,9 +3248,14 @@ function mainapi:SaveOptions(object, savedoptions)
 	return savedoptions
 end
 
+local stopTargetTracker
+
 function mainapi:Uninject()
 	mainapi:Save()
 	mainapi.Loaded = nil
+	if stopTargetTracker then
+		stopTargetTracker()
+	end
 	for _, v in self.Modules do
 		if v.Enabled then
 			v:Toggle()
@@ -3920,16 +3927,38 @@ arraylayout.Parent = arrayholder
 
 local targetinfo
 local targetinfoobj
+local startTargetTracker
+local trackerConnections = {}
+local watchedModels = setmetatable({}, {__mode = 'k'})
+local recentTargets = setmetatable({}, {__mode = 'k'})
+local lastAttackTime = 0
+
+stopTargetTracker = function()
+	for _, conn in trackerConnections do
+		pcall(function()
+			conn:Disconnect()
+		end)
+	end
+	table.clear(trackerConnections)
+	table.clear(watchedModels)
+end
+
 targetinfoobj = mainapi:CreateOverlay({
 	Name = 'Target Info',
+	Tooltip = 'Shows target info automatically when you damage players or NPCs.',
 	Function = function(callback)
 		if callback then
+			if startTargetTracker then
+				startTargetTracker()
+			end
 			task.spawn(function()
 				repeat
 					targetinfo:UpdateInfo()
 					task.wait()
-				until not targetinfoobj or not targetinfoobj.Enabled
+				until not targetinfoobj or not targetinfoobj.Enabled or mainapi.Loaded == nil
 			end)
+		else
+			stopTargetTracker()
 		end
 	end,
 	NoDrag = true
@@ -4022,7 +4051,7 @@ makeDraggable(targetinfobkg, clickgui, function()
 	return targetinfodragging.Enabled
 end, nil, true)
 
-local lasthealth, lastmaxhealth, lastvisible = 0, 0, nil
+local lasthealth, lastmaxhealth, lastvisible = 0, 0, false
 targetinfo = {
 	Targets = {},
 	Object = targetinfobkg,
@@ -4054,9 +4083,10 @@ targetinfo = {
 				targetinfohealthtext.Position = UDim2.fromOffset(size - 63, 48)
 			end
 			if v.Health ~= lasthealth or v.MaxHealth ~= lastmaxhealth then
-				targetinfohealthtext.Text = string.format('%.1f', v.Health / 5)
+				local safeHp = math.max(v.Health, 0)
+				targetinfohealthtext.Text = string.format('%.1f', safeHp / 5)
 				tween:Tween(targetinfohealth, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-					Size = UDim2.fromScale(math.max(v.Health / math.max(v.MaxHealth, 1), 0), 1)
+					Size = UDim2.fromScale(math.clamp(safeHp / math.max(v.MaxHealth, 1), 0, 1), 1)
 				})
 				if lasthealth > v.Health and self.LastTarget == v then
 					tween:Cancel(targetinfoshot)
@@ -4085,6 +4115,197 @@ targetinfo = {
 	end
 }
 mainapi.Libraries.targetinfo = targetinfo
+
+local function watchCharacterHealth(char, plr)
+	if not char or watchedModels[char] then return end
+	local localPlr = playersService.LocalPlayer
+	if plr and plr == localPlr then return end
+	if localPlr and char == localPlr.Character then return end
+
+	local hum = char:FindFirstChildOfClass('Humanoid')
+	if not hum then
+		hum = char:WaitForChild('Humanoid', 3)
+	end
+	if not hum or not char.Parent then return end
+
+	watchedModels[char] = true
+	local lastHp = hum.Health
+	local targetEntry = {
+		Player = plr,
+		Character = char,
+		Health = math.max(hum.Health, 0),
+		MaxHealth = math.max(hum.MaxHealth, 1)
+	}
+
+	local function handleHpChange(newHp, maxHp)
+		if not targetinfoobj or not targetinfoobj.Enabled then return end
+		if newHp < lastHp then
+			local lp = playersService.LocalPlayer
+			local creator = hum:FindFirstChild('creator')
+			local isCreator = creator and creator:IsA('ObjectValue') and creator.Value == lp
+			local isRecent = recentTargets[char] and recentTargets[char] > tick()
+			local isCloseAttack = false
+
+			if (tick() - lastAttackTime) <= 2.2 then
+				local myRoot = lp and lp.Character and lp.Character:FindFirstChild('HumanoidRootPart')
+				local targetRoot = char:FindFirstChild('HumanoidRootPart') or char.PrimaryPart
+				if myRoot and targetRoot and (targetRoot.Position - myRoot.Position).Magnitude <= 30 then
+					isCloseAttack = true
+				end
+			end
+
+			if isCreator or isRecent or isCloseAttack then
+				targetEntry.Health = math.max(newHp, 0)
+				targetEntry.MaxHealth = math.max(maxHp, 1)
+				targetinfo.Targets[targetEntry] = tick() + 2.5
+			end
+		elseif newHp > lastHp and targetinfo.Targets[targetEntry] then
+			targetEntry.Health = math.max(newHp, 0)
+			targetEntry.MaxHealth = math.max(maxHp, 1)
+		end
+		lastHp = newHp
+	end
+
+	local hpConn = hum.HealthChanged:Connect(function(newHp)
+		handleHpChange(newHp, hum.MaxHealth)
+	end)
+	table.insert(trackerConnections, hpConn)
+
+	if char:GetAttribute('Health') ~= nil then
+		local attrConn = char:GetAttributeChangedSignal('Health'):Connect(function()
+			local attrHp = char:GetAttribute('Health')
+			if type(attrHp) == 'number' then
+				local attrMax = char:GetAttribute('MaxHealth')
+				handleHpChange(attrHp, type(attrMax) == 'number' and attrMax or hum.MaxHealth)
+			end
+		end)
+		table.insert(trackerConnections, attrConn)
+	end
+end
+
+local function markTargetFromRay(screenPos)
+	local cam = workspaceService.CurrentCamera
+	local lp = playersService.LocalPlayer
+	if not cam then return end
+
+	local ray = cam:ViewportPointToRay(screenPos.X, screenPos.Y)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	if lp and lp.Character then
+		params.FilterDescendantsInstances = {lp.Character}
+	end
+
+	local res = workspaceService:Raycast(ray.Origin, ray.Direction * 1000, params)
+	if res and res.Instance then
+		local model = res.Instance:FindFirstAncestorOfClass('Model')
+		if model then
+			local hum = model:FindFirstChildOfClass('Humanoid')
+			if hum and hum.Health > 0 then
+				local plr = playersService:GetPlayerFromCharacter(model)
+				if not plr or plr ~= lp then
+					recentTargets[model] = tick() + 2.5
+					if not watchedModels[model] then
+						task.spawn(watchCharacterHealth, model, plr)
+					end
+				end
+			end
+		end
+	end
+end
+
+local function markNearbyTargets()
+	local lp = playersService.LocalPlayer
+	local myChar = lp and lp.Character
+	local myRoot = myChar and myChar:FindFirstChild('HumanoidRootPart')
+	local cam = workspaceService.CurrentCamera
+	if not myRoot then return end
+
+	for _, plr in playersService:GetPlayers() do
+		if plr ~= lp and plr.Character then
+			local root = plr.Character:FindFirstChild('HumanoidRootPart')
+			local hum = plr.Character:FindFirstChildOfClass('Humanoid')
+			if root and hum and hum.Health > 0 then
+				local offset = root.Position - myRoot.Position
+				if offset.Magnitude <= 25 then
+					if not cam or offset.Unit:Dot(cam.CFrame.LookVector) > -0.25 or offset.Magnitude <= 12 then
+						recentTargets[plr.Character] = tick() + 2.5
+					end
+				end
+			end
+		end
+	end
+end
+
+local function recordAttackInteraction(screenPos, fromUIButton)
+	lastAttackTime = tick()
+	local cam = workspaceService.CurrentCamera
+	if screenPos and not fromUIButton then
+		markTargetFromRay(screenPos)
+	elseif cam then
+		markTargetFromRay(cam.ViewportSize / 2)
+	end
+	markNearbyTargets()
+end
+
+startTargetTracker = function()
+	stopTargetTracker()
+
+	local function hookPlayer(plr)
+		if plr == playersService.LocalPlayer then return end
+		if plr.Character then
+			task.spawn(watchCharacterHealth, plr.Character, plr)
+		end
+		table.insert(trackerConnections, plr.CharacterAdded:Connect(function(char)
+			watchCharacterHealth(char, plr)
+		end))
+	end
+
+	for _, plr in playersService:GetPlayers() do
+		hookPlayer(plr)
+	end
+	table.insert(trackerConnections, playersService.PlayerAdded:Connect(hookPlayer))
+
+	local function hookTool(tool)
+		if tool:IsA('Tool') then
+			table.insert(trackerConnections, tool.Activated:Connect(function()
+				local cam = workspaceService.CurrentCamera
+				recordAttackInteraction(cam and (cam.ViewportSize / 2) or nil, true)
+			end))
+		end
+	end
+
+	local function hookLocalCharacter(char)
+		if not char then return end
+		for _, child in char:GetChildren() do
+			hookTool(child)
+		end
+		table.insert(trackerConnections, char.ChildAdded:Connect(hookTool))
+	end
+
+	local lp = playersService.LocalPlayer
+	if lp then
+		if lp.Character then
+			hookLocalCharacter(lp.Character)
+		end
+		table.insert(trackerConnections, lp.CharacterAdded:Connect(hookLocalCharacter))
+	end
+
+	table.insert(trackerConnections, inputService.InputBegan:Connect(function(inputObj, gameProcessed)
+		if clickgui.Visible then return end
+		if inputObj.UserInputType == Enum.UserInputType.MouseButton1 or inputObj.UserInputType == Enum.UserInputType.Touch then
+			local cam = workspaceService.CurrentCamera
+			if gameProcessed and inputObj.UserInputType == Enum.UserInputType.Touch and cam then
+				local vp = cam.ViewportSize
+				if inputObj.Position.X < vp.X * 0.38 and inputObj.Position.Y > vp.Y * 0.45 then
+					return
+				end
+			end
+			recordAttackInteraction(inputObj.Position, gameProcessed)
+		end
+	end))
+end
+
+targetinfoobj:Toggle()
 
 function mainapi:UpdateTextGUI(afterload)
 	if not afterload and not mainapi.Loaded then return end
